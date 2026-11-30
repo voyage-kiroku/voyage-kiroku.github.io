@@ -328,6 +328,7 @@
   .viewer img { width: 100%; height: 100%; object-fit: contain; } /* 小さい写真も画面いっぱいに広げて先に見せる */
   .viewer img.preview { filter: blur(1px); }
   .viewer-close { position: absolute; top: 12px; right: 12px; width: 44px; height: 44px; border-radius: 50%; background: rgba(255,255,255,.18); color: #fff; font-size: 20px; padding: 0; }
+  .viewer-save { position: absolute; top: 12px; right: 66px; height: 44px; padding: 0 16px; border-radius: 22px; background: rgba(255,255,255,.18); color: #fff; font-size: .9rem; font-weight: 700; }
   .viewer-msg { position: absolute; color: #fff; font-size: .9rem; }
   .viewer-msg.bottom { bottom: 20px; max-width: calc(100% - 32px); text-align: center; background: rgba(0,0,0,.6); padding: 6px 14px; border-radius: 16px; }
   .viewer-msg:empty { display: none; }
@@ -976,6 +977,7 @@
 <div class="viewer" id="viewer" role="dialog" aria-label="画像の拡大表示" hidden>
   <p class="viewer-msg" id="viewerMsg"></p>
   <img id="viewerImg" alt="">
+  <button type="button" class="viewer-save" id="viewerSave" aria-label="この写真を保存する" hidden>⬇ 保存</button>
   <button type="button" class="viewer-close" id="viewerClose" aria-label="閉じる">✕</button>
 </div>
 
@@ -986,7 +988,7 @@
   var CALL_TIMEOUT_MS = 40000; // Apps Script側の応答が遅いことがあるため、短すぎる誤判定を避ける
   // 画像の記録はアプリ版（PWA）だけで使う（画像の送受信は受付窓口経由のため。Googleログイン版では表示のみの案内）
   var ENABLE_IMAGES = true;
-  var APP_BUILD = 'mwy7hpxa';
+  var APP_BUILD = 'mx2iv5rh';
   var ENABLE_CSV_EXPORT = true; // 福祉見聞録へのCSV書き出し（アプリ版だけ true。mkpwa.js が置き換える）
   var MAX_IMAGES = 4;
   var IMAGE_MAX_SIDE = 1600;     // 送る画像の長い辺（px）
@@ -1106,6 +1108,7 @@
     viewerImg: document.getElementById('viewerImg'),
     viewerMsg: document.getElementById('viewerMsg'),
     viewerClose: document.getElementById('viewerClose'),
+    viewerSave: document.getElementById('viewerSave'),
     timeModeBtn: document.getElementById('timeModeBtn')
   };
 
@@ -2496,8 +2499,11 @@
    * 元の写真が取れなくても、小さい写真は見えたままにする。
    */
   var viewerSeq = 0;
+  var viewerFullUrl = null; // 元の写真が届いたときだけ入る（保存ボタンはこの写真を保存する）
   function openViewer(img, thumbUrl) {
     var seq = ++viewerSeq; // 読み込み中に閉じて別の写真を開いたとき、前の写真で上書きしないため
+    viewerFullUrl = null;
+    el.viewerSave.hidden = true;
     el.viewerImg.removeAttribute('src');
     el.viewerImg.classList.toggle('preview', !!thumbUrl);
     if (thumbUrl) el.viewerImg.src = thumbUrl;
@@ -2510,6 +2516,8 @@
         el.viewerImg.src = url;
         el.viewerImg.classList.remove('preview');
         el.viewerMsg.textContent = '';
+        viewerFullUrl = url;
+        el.viewerSave.hidden = false;
       } else if (!thumbUrl) {
         el.viewerMsg.textContent = '画像が見つかりませんでした。';
       } else {
@@ -2525,8 +2533,64 @@
 
   function closeViewer() {
     viewerSeq++;
+    viewerFullUrl = null;
+    el.viewerSave.hidden = true;
     el.viewer.hidden = true;
     el.viewerImg.removeAttribute('src');
+  }
+
+  var viewerMsgTimer = null;
+  function viewerNotice(msg) {
+    el.viewerMsg.classList.add('bottom');
+    el.viewerMsg.textContent = msg;
+    clearTimeout(viewerMsgTimer);
+    viewerMsgTimer = setTimeout(function () { if (el.viewerMsg.textContent === msg) el.viewerMsg.textContent = ''; }, 2500);
+  }
+
+  function dataUrlToBlob(url) {
+    var mime = (/^data:([^;,]+)/.exec(url) || [])[1] || 'image/jpeg';
+    var bin = atob(url.slice(url.indexOf(',') + 1));
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new Blob([bytes], { type: mime });
+  }
+
+  function photoFileName(mime) {
+    var d = new Date();
+    var p = function (n) { return (n < 10 ? '0' : '') + n; };
+    var ext = mime === 'image/png' ? 'png' : (mime === 'image/webp' ? 'webp' : 'jpg');
+    return '支援記録_写真_' + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds()) + '.' + ext;
+  }
+
+  function downloadBlob(blob, name) {
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 10000);
+    viewerNotice('ダウンロードしました');
+  }
+
+  /** 拡大表示中の写真（元の画質）を保存する。スマホは共有メニュー（「画像を保存」で写真アプリへ）、パソコンはファイルとして保存 */
+  function saveViewerImage() {
+    if (!viewerFullUrl) return;
+    var blob;
+    try { blob = dataUrlToBlob(viewerFullUrl); } catch (e) { viewerNotice('保存できませんでした'); return; }
+    var name = photoFileName(blob.type);
+    var isTouch = !!(window.matchMedia && window.matchMedia('(hover: none) and (pointer: coarse)').matches);
+    var file = null;
+    try { file = new File([blob], name, { type: blob.type }); } catch (e) { file = null; }
+    if (isTouch && file && navigator.canShare && navigator.canShare({ files: [file] })) {
+      navigator.share({ files: [file] }).catch(function (e) {
+        if (e && e.name === 'AbortError') return; // 共有メニューを閉じただけ
+        downloadBlob(blob, name);
+      });
+      return;
+    }
+    downloadBlob(blob, name);
   }
 
   /** 写真を選ぶボタンと、選んだ画像の並びを用意する。getList/setList で対象の画像リストを読み書きする */
@@ -2581,6 +2645,7 @@
     el.photoRow.hidden = false;
     setupPhotoPicker(el.photoBtn, el.photoInput, el.photoRow, function () { return composeImages; }, renderComposeImages);
     el.viewerClose.addEventListener('click', closeViewer);
+    el.viewerSave.addEventListener('click', saveViewerImage);
     el.viewer.addEventListener('click', function (e) { if (e.target === el.viewer || e.target === el.viewerImg) closeViewer(); }); // 写真が画面いっぱいなので、写真をタップしても閉じる
   }
 
