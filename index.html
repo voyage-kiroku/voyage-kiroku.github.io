@@ -189,6 +189,7 @@
   /* 福祉見聞録のケース項目（大項目／中項目）。既定（日常生活／日中の様子）以外のときだけ札を出す */
   .case-box select { margin-bottom: 10px; }
   .chip-case { background: var(--surface-2); color: var(--ink); border: 1px dashed var(--muted); }
+  .chip-imported { background: var(--surface-2); color: var(--muted); border: 1px solid var(--line); }
   .tag-btn { font-size: .76rem; font-weight: 700; padding: 6px 11px; border-radius: 999px; background: var(--surface); color: var(--muted); border: 1px solid var(--line); }
   .tag-btn[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
   /* タグマスタで「枠の色」を選んだタグ：札・選択ボタン・記録の枠をその色にする */
@@ -271,6 +272,24 @@
   .export-warn li { margin: 3px 0; }
   .export-warn .why { display: block; font-size: .74rem; }
   .export-note { margin: 0 0 6px; color: var(--muted); font-size: .74rem; }
+  /* 福祉見聞録から取り込む：一覧（要確認・新規・取り込み済み）と、要確認の選択欄 */
+  .import-box { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 12px; }
+  .import-box h2 { font-size: 1rem; margin: 0 0 6px; }
+  .import-pick { display: inline-block; cursor: pointer; }
+  .import-sum { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
+  .import-sum span { border-radius: 999px; padding: 2px 10px; font-weight: 700; font-size: .78rem; background: var(--surface-2); }
+  .import-sum .n-new { background: var(--good-soft); color: var(--good); }
+  .import-sum .n-check { background: var(--danger-soft); color: var(--danger); }
+  .import-list { list-style: none; margin: 0 0 10px; padding: 0; }
+  .import-list li { border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; margin: 0 0 6px; background: var(--surface); }
+  .import-list .head { font-weight: 700; font-size: .8rem; }
+  .import-list .body { display: block; color: var(--muted); font-size: .76rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .import-list .why { display: block; color: var(--danger); font-size: .76rem; }
+  .import-list .fix { display: grid; gap: 4px; margin-top: 4px; }
+  .import-list .fix label { font-size: .74rem; color: var(--muted); }
+  .import-list .fix select { width: 100%; }
+  .import-list li.unfixable { opacity: .75; }
+  .import-dups summary { cursor: pointer; font-size: .8rem; color: var(--muted); margin: 0 0 6px; }
   @media print { .export-card { display: none !important; } }
   .result-summary { margin: 14px 18px 0; font-size: .82rem; color: var(--muted); }
   /* 利用者ごとにめくる（朝の申し送り用）。スクロールしても上に残る */
@@ -946,6 +965,13 @@
       <button type="button" class="btn-primary" id="exportBtn">CSVを書き出す</button>
     </div>
     <div class="export-result" id="exportResult" role="status" hidden></div>
+    <div class="import-box">
+      <h2>福祉見聞録から取り込む</h2>
+      <p class="export-lead">福祉見聞録から出したケース記録のCSVを選ぶと、取り込む前に一覧で確かめられます。アプリから転記した記録は「取り込み済み」として飛ばします。取り込んだ記録には「見聞録から取込」の印が付き、上の書き出しには入りません。</p>
+      <label class="btn-secondary import-pick" for="importFile">CSVファイルを選ぶ</label>
+      <input type="file" id="importFile" accept=".csv,text/csv" hidden>
+      <div class="export-result" id="importResult" role="status" hidden></div>
+    </div>
   </div>
   </div>
   <div class="layout-main">
@@ -988,7 +1014,7 @@
   var CALL_TIMEOUT_MS = 40000; // Apps Script側の応答が遅いことがあるため、短すぎる誤判定を避ける
   // 画像の記録はアプリ版（PWA）だけで使う（画像の送受信は受付窓口経由のため。Googleログイン版では表示のみの案内）
   var ENABLE_IMAGES = true;
-  var APP_BUILD = 'mx30wm99';
+  var APP_BUILD = 'mx4g63s4';
   var ENABLE_CSV_EXPORT = true; // 福祉見聞録へのCSV書き出し（アプリ版だけ true。mkpwa.js が置き換える）
   var MAX_IMAGES = 4;
   var IMAGE_MAX_SIDE = 1600;     // 送る画像の長い辺（px）
@@ -1079,6 +1105,8 @@
     xUntranscribed: document.getElementById('xUntranscribed'),
     exportBtn: document.getElementById('exportBtn'),
     exportResult: document.getElementById('exportResult'),
+    importFile: document.getElementById('importFile'),
+    importResult: document.getElementById('importResult'),
     fFrom: document.getElementById('fFrom'),
     fTo: document.getElementById('fTo'),
     fTarget: document.getElementById('fTarget'),
@@ -1462,7 +1490,7 @@
 
   var FN_TO_ACTION = {
     getBootstrap: 'bootstrap', getRecords: 'getRecords', addRecord: 'addRecord', updateRecord: 'updateRecord',
-    deleteRecord: 'deleteRecord', toggleTranscribed: 'toggleTranscribed', searchRecords: 'searchRecords', uploadImage: 'uploadImage', getImage: 'getImage', getHandovers: 'getHandovers', setHandoverDone: 'setHandoverDone', addComment: 'addComment', updateComment: 'updateComment', deleteComment: 'deleteComment', getProgram: 'getProgram', saveProgramRow: 'saveProgramRow', saveProgramRows: 'saveProgramRows', saveProgramSlot: 'saveProgramSlot', exportKenbunCsv: 'exportKenbunCsv', markTranscribedBulk: 'markTranscribedBulk',
+    deleteRecord: 'deleteRecord', toggleTranscribed: 'toggleTranscribed', searchRecords: 'searchRecords', uploadImage: 'uploadImage', getImage: 'getImage', getHandovers: 'getHandovers', setHandoverDone: 'setHandoverDone', addComment: 'addComment', updateComment: 'updateComment', deleteComment: 'deleteComment', getProgram: 'getProgram', saveProgramRow: 'saveProgramRow', saveProgramRows: 'saveProgramRows', saveProgramSlot: 'saveProgramSlot', exportKenbunCsv: 'exportKenbunCsv', markTranscribedBulk: 'markTranscribedBulk', kenbunImportPreview: 'kenbunImportPreview', kenbunImportCommit: 'kenbunImportCommit',
     getSummary: 'getSummary', getSummaryHistory: 'getSummaryHistory', saveSummaryText: 'saveSummaryText', saveSummaryLayout: 'saveSummaryLayout'
   };
 
@@ -3441,6 +3469,7 @@
           }).join('') +
           (isDefaultCase(item.caseMajor, item.caseMinor) ? ''
             : '<span class="chip chip-case" title="福祉見聞録のケース項目">' + escapeHtml(item.caseMajor + '／' + item.caseMinor) + '</span>') +
+          (item.imported ? '<span class="chip chip-imported" title="福祉見聞録のCSVから取り込んだ記録（福祉見聞録へのCSVには出しません）">見聞録から取込</span>' : '') +
           (item.canEdit && !item._pending ? '<span class="chip chip-mine">自分の記録</span>' : '') +
           (item._pending ? '<span class="chip chip-pending">未送信</span>' : '') +
         '</div>' +
@@ -3719,6 +3748,7 @@
       if (e.target.closest('.sign-ok')) confirmSignExport(true);
       if (e.target.closest('.sign-cancel')) confirmSignExport(false);
     });
+    initImport();
   }
 
   function exportErrorText(err) {
@@ -3822,6 +3852,9 @@
     if (res.mtgExcluded !== undefined) {
       html += '<p class="export-mtg">朝MTGの記録を' + (res.mtgExcluded || 0) + '件除外しました</p>';
     }
+    if (res.importedExcluded) {
+      html += '<p class="export-mtg">福祉見聞録から取り込んだ記録 ' + res.importedExcluded + '件は書き出していません</p>';
+    }
     if (skipped.length) {
       html += '<div class="export-warn"><p><strong>⚠ CSVに入れなかった記録が ' + skipped.length + '件あります。</strong>' +
         '直せるものは直してから、もう一度書き出してください。</p><ul>' +
@@ -3855,6 +3888,173 @@
       manualRefresh(); // 日ごとの画面の「転記済み」も新しくする
     }).catch(function (err) {
       if (btn) { btn.disabled = false; btn.textContent = '書き出した' + lastExport.count + '件を転記済みにする'; }
+      showError(exportErrorText(err));
+    });
+  }
+
+  // ---------- 福祉見聞録から取り込む（アプリ版・CSV書き出しを許可された職員だけ） ----------
+  // ファイルを読んで文字コード（UTF-8 か Shift_JIS）を決め、文字列をサーバーへ送る。照合はサーバー（kenbunImportPreview）。
+  // 一覧で「要確認」の利用者・記入者・ケース項目を選んでから、「確認して取り込む」で記録にする（kenbunImportCommit）。
+
+  var importState = null; // { res, picks: { 行番号: { target, staffEmail, kase: '大\t中' } }, busy }
+
+  function initImport() {
+    el.importFile.addEventListener('change', function () {
+      var f = el.importFile.files && el.importFile.files[0];
+      if (f) readImportFile(f);
+    });
+    el.importResult.addEventListener('change', function (e) {
+      var s = e.target.closest('select[data-row]');
+      if (!s || !importState) return;
+      var p = importState.picks[s.dataset.row] = importState.picks[s.dataset.row] || {};
+      p[s.dataset.kind] = s.value;
+      updateImportButtons();
+    });
+    el.importResult.addEventListener('click', function (e) {
+      if (e.target.closest('.import-ok')) commitImport();
+      if (e.target.closest('.import-cancel')) {
+        importState = null;
+        el.importFile.value = '';
+        el.importResult.innerHTML = '<p class="export-sum none">取り込みをやめました。</p>';
+      }
+    });
+  }
+
+  /** 文字コード：まず UTF-8 として読み、読めなければ Shift_JIS（福祉見聞録の既定） */
+  function decodeImportBytes(buf) {
+    try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch (e) { /* UTF-8 ではない */ }
+    return new TextDecoder('shift_jis').decode(buf);
+  }
+
+  function readImportFile(file) {
+    if (file.size > 3 * 1024 * 1024) { showError('ファイルが大きすぎます（3MBまで）。福祉見聞録から出す期間を短くしてください。'); el.importFile.value = ''; return; }
+    clearError();
+    importState = null;
+    el.importResult.hidden = false;
+    el.importResult.innerHTML = '<p class="export-sum none">読み込んでいます…</p>';
+    var fr = new FileReader();
+    fr.onload = function () {
+      var text = decodeImportBytes(fr.result);
+      callServer('kenbunImportPreview', { text: text }, 120000).then(function (res) {
+        importState = { res: res, picks: {}, fileName: file.name };
+        renderImportPlan();
+      }).catch(function (err) {
+        el.importResult.innerHTML = '';
+        el.importResult.hidden = true;
+        el.importFile.value = '';
+        showError(exportErrorText(err));
+      });
+    };
+    fr.onerror = function () { showError('ファイルを読めませんでした。'); };
+    fr.readAsArrayBuffer(file);
+  }
+
+  function importStaffName(email) {
+    var st = (importState.res.staff || []).find(function (s) { return s.email === email; });
+    return st ? st.name : email;
+  }
+
+  /** 要確認の行で、選んだ値を入れた取り込み内容（決まっていなければ null） */
+  function resolvedImportItem(it) {
+    if (it.status === 'dup' || !it.fixable) return null;
+    var p = importState.picks[it.row] || {};
+    var target = it.target || p.target || '';
+    var staffEmail = it.staffEmail || p.staffEmail || '';
+    var kase = it.major ? [it.major, it.minor] : (p.kase ? p.kase.split('\t') : null);
+    if (!target || !staffEmail || !kase) return null;
+    return { dateKey: it.dateKey, time: it.time, target: target, staffEmail: staffEmail, major: kase[0], minor: kase[1], body: it.body };
+  }
+
+  function renderImportPlan() {
+    var res = importState.res;
+    var items = res.items || [];
+    var news = items.filter(function (it) { return it.status === 'new'; });
+    var checks = items.filter(function (it) { return it.status === 'check'; });
+    var dups = items.filter(function (it) { return it.status === 'dup'; });
+    var line = function (it, extra) {
+      var body = String(it.body || '');
+      return '<span class="head">' + escapeHtml((it.dateKey ? monthDayLabel(it.dateKey) : it.dateRaw) + ' ' + (it.time || it.timeRaw) + '　' +
+          (it.target || it.targetRaw) + '　' + (it.minorRaw || '') + '　' + (it.staffName || it.staffRaw)) + '</span>' +
+        '<span class="body">' + escapeHtml(body.length > 80 ? body.slice(0, 80) + '…' : body) + '</span>' + (extra || '');
+    };
+    var opts = function (list, sel, label) {
+      return '<option value="">（' + label + 'を選ぶ）</option>' + list.map(function (o) {
+        return '<option value="' + escapeHtml(o[0]) + '"' + (o[0] === sel ? ' selected' : '') + '>' + escapeHtml(o[1]) + '</option>';
+      }).join('');
+    };
+    var html = '<div class="sign-confirm">' +
+      '<p class="sign-pending">⚠ まだ取り込んでいません。内容を見て「確認して取り込む」を押すと記録になります。</p>' +
+      '<p class="import-sum"><span class="n-new">新規 ' + news.length + '件</span><span class="n-check">要確認 ' + checks.length + '件</span>' +
+      '<span>取り込み済み（飛ばす） ' + dups.length + '件</span></p>' +
+      '<div class="sign-actions top"><button type="button" class="btn-secondary import-cancel">やめる</button>' +
+      '<button type="button" class="btn-primary import-ok">確認して取り込む</button></div>';
+    if (checks.length) {
+      html += '<p class="sign-head ng">要確認：' + checks.length + '件（選べば取り込めます。選ばなかった行は取り込みません）</p><ul class="import-list">' +
+        checks.map(function (it) {
+          var p = importState.picks[it.row] || {};
+          var fix = '';
+          if (it.fixable) {
+            if (!it.target) {
+              var tl = (it.targetChoices && it.targetChoices.length ? it.targetChoices : res.targets || []).map(function (n) { return [n, n]; });
+              fix += '<label>利用者（CSV：' + escapeHtml(it.targetRaw) + '）<select data-row="' + it.row + '" data-kind="target">' + opts(tl, p.target, '利用者') + '</select></label>';
+            }
+            if (!it.staffEmail) {
+              var sl = (it.staffChoices || []).map(function (e) { return [e, importStaffName(e)]; });
+              fix += '<label>記入者（CSV：' + escapeHtml(it.staffRaw) + '）<select data-row="' + it.row + '" data-kind="staffEmail">' + opts(sl, p.staffEmail, '記入者') + '</select></label>';
+            }
+            if (!it.major) {
+              var cl = (it.caseChoices || []).map(function (c) { return [c[0] + '\t' + c[1], c[0] + '／' + c[1]]; });
+              fix += '<label>ケース項目（CSV：' + escapeHtml(it.minorRaw) + '）<select data-row="' + it.row + '" data-kind="kase">' + opts(cl, p.kase, 'ケース項目') + '</select></label>';
+            }
+          }
+          return '<li' + (it.fixable ? '' : ' class="unfixable"') + '>' + line(it,
+            '<span class="why">' + escapeHtml(it.row + '行目：' + (it.reasons || []).join('／') + (it.fixable ? '' : '（この行は取り込めません）')) + '</span>' +
+            (fix ? '<div class="fix">' + fix + '</div>' : '')) + '</li>';
+        }).join('') + '</ul>';
+    }
+    if (news.length) {
+      html += '<p class="sign-head">新規：' + news.length + '件</p><ul class="import-list">' +
+        news.map(function (it) { return '<li>' + line(it) + '</li>'; }).join('') + '</ul>';
+    }
+    if (dups.length) {
+      html += '<details class="import-dups"><summary>取り込み済み（飛ばす）：' + dups.length + '件を見る</summary><ul class="import-list">' +
+        dups.map(function (it) { return '<li>' + line(it, '<span class="body">' + escapeHtml((it.reasons || []).join('／')) + '</span>') + '</li>'; }).join('') + '</ul></details>';
+    }
+    html += '<div class="sign-actions"><button type="button" class="btn-secondary import-cancel">やめる</button>' +
+      '<button type="button" class="btn-primary import-ok">確認して取り込む</button></div></div>';
+    el.importResult.innerHTML = html;
+    el.importResult.hidden = false;
+    updateImportButtons();
+    try { el.importResult.scrollIntoView({ block: 'start' }); } catch (e) { el.importResult.scrollIntoView(); }
+  }
+
+  function importReadyItems() {
+    return (importState.res.items || []).map(resolvedImportItem).filter(Boolean);
+  }
+
+  function updateImportButtons() {
+    if (!importState) return;
+    var n = importReadyItems().length;
+    el.importResult.querySelectorAll('.import-ok').forEach(function (b) {
+      b.disabled = !n || importState.busy;
+      b.textContent = importState.busy ? '取り込んでいます…' : (n ? '確認して取り込む（' + n + '件）' : '取り込む記録がありません');
+    });
+  }
+
+  function commitImport() {
+    if (!importState || importState.busy) return;
+    var list = importReadyItems();
+    if (!list.length) return;
+    importState.busy = true;
+    updateImportButtons();
+    callServer('kenbunImportCommit', { items: list }, 300000).then(function (res) {
+      importState = null;
+      el.importFile.value = '';
+      el.importResult.innerHTML = '<p class="export-sum">✓ ' + (res.added || 0) + '件を取り込みました' +
+        (res.skipped ? '（' + res.skipped + '件は取り込み済みだったので飛ばしました）' : '') + '</p>';
+      manualRefresh();
+    }).catch(function (err) {
+      if (importState) { importState.busy = false; updateImportButtons(); }
       showError(exportErrorText(err));
     });
   }
