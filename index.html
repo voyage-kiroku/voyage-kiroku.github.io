@@ -1014,7 +1014,7 @@
   var CALL_TIMEOUT_MS = 40000; // Apps Script側の応答が遅いことがあるため、短すぎる誤判定を避ける
   // 画像の記録はアプリ版（PWA）だけで使う（画像の送受信は受付窓口経由のため。Googleログイン版では表示のみの案内）
   var ENABLE_IMAGES = true;
-  var APP_BUILD = 'mx5ioukx';
+  var APP_BUILD = 'mx5jg2au';
   var ENABLE_CSV_EXPORT = true; // 福祉見聞録へのCSV書き出し（アプリ版だけ true。mkpwa.js が置き換える）
   var MAX_IMAGES = 4;
   var IMAGE_MAX_SIDE = 1600;     // 送る画像の長い辺（px）
@@ -5144,26 +5144,35 @@
   var progAnchor = null; // { name, top }：欄を開く前の、その行の画面上の位置
   function progRowEl(name) { return el.pgList.querySelector('.pg-row[data-name="' + cssEscape(name) + '"]'); }
   function progRowTop(name) { var row = progRowEl(name); return row ? row.getBoundingClientRect().top : null; }
+  /** キーボードが出ているか（見えている高さが画面より明らかに小さい） */
+  function progKeyboardUp() {
+    var vv = window.visualViewport;
+    return !!vv && vv.height < window.innerHeight - 80;
+  }
   function progPutRow(name, top) {
     var row = progRowEl(name); if (!row || top == null) return;
-    var vv = window.visualViewport, off = vv ? vv.offsetTop : 0, h = vv ? vv.height : window.innerHeight;
-    var d = (row.getBoundingClientRect().top - off) - top; // 下へずれた分（＋）
-    var ta = row.querySelector('.pg-memo');
-    if (ta && document.activeElement === ta) { // 書いている欄がキーボードに隠れない範囲で戻す
-      var over = (ta.getBoundingClientRect().bottom - off - d) - (h - 8);
-      if (over > 0) d += over;
-    }
+    if (progKeyboardUp()) return; // キーボードが出ている間はスマホ側の動きに任せる（動かし合うと画面が何度も揺れる）
+    var d = row.getBoundingClientRect().top - top; // 下へずれた分（＋）
     if (Math.abs(d) >= 1) window.scrollBy(0, d);
   }
-  /** キーボードが出入りして画面の高さが落ち着いたあとにも、もう一度そろえる */
+  /**
+   * 閉じたあと、キーボードが引っ込みきってから1回だけ行を元の位置にそろえる
+   * （2026-12-02 iPhone で何度も寄せ直す動きになったため、入力中は一切動かさない）
+   */
   function progPutRowLater(name, top) {
-    var done = false, vv = window.visualViewport;
-    function again() { if (done) return; progPutRow(name, top); }
-    function onResize() { again(); }
+    var vv = window.visualViewport, timer = null, done = false;
+    function finish() {
+      if (done) return; done = true;
+      if (vv) vv.removeEventListener('resize', onResize);
+      progPutRow(name, top);
+    }
+    function onResize() {
+      clearTimeout(timer);
+      timer = setTimeout(function () { if (!progKeyboardUp()) finish(); }, 120);
+    }
+    if (!progKeyboardUp()) return; // キーボードが出ていなければ、すぐのそろえで足りている
     if (vv) vv.addEventListener('resize', onResize);
-    setTimeout(again, 120);
-    setTimeout(again, 450);
-    setTimeout(function () { again(); done = true; if (vv) vv.removeEventListener('resize', onResize); }, 900);
+    setTimeout(finish, 1000); // 念のため
   }
   /** 閉じるときに戻す位置：開く前の位置（覚えていなければ今の位置） */
   function progCloseTop(name) {
@@ -5389,21 +5398,6 @@
       var d = prog.drafts[k] || (prog.drafts[k] = {});
       if (e.target.classList.contains('pg-memo')) { d.memo = e.target.value; autoGrow(e.target); }
       if (e.target.classList.contains('pg-reason-text')) d.reasonText = e.target.value;
-    });
-    // 様子・対応の欄をタップしたとき：ブラウザが欄を真ん中へ動かしても、行をタップ前の位置に戻す
-    var progTapTop = null;
-    function progNoteTap(e) {
-      var ta = e.target.closest && e.target.closest('.pg-memo');
-      progTapTop = ta ? { name: ta.closest('.pg-row').dataset.name, top: progRowTop(ta.closest('.pg-row').dataset.name), at: Date.now() } : null;
-    }
-    el.pgList.addEventListener('touchstart', progNoteTap, { passive: true });
-    el.pgList.addEventListener('mousedown', progNoteTap);
-    el.pgList.addEventListener('focusin', function (e) {
-      if (!e.target.classList.contains('pg-memo')) return;
-      var name = e.target.closest('.pg-row').dataset.name;
-      var top = progTapTop && progTapTop.name === name && Date.now() - progTapTop.at < 1500 ? progTapTop.top : progRowTop(name);
-      progTapTop = null;
-      progPutRowLater(name, top);
     });
     el.pgList.addEventListener('focusout', function () {
       setTimeout(function () { if (prog.listDirty && !progTypingInList()) renderProgram(); }, 0);
