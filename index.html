@@ -1014,7 +1014,7 @@
   var CALL_TIMEOUT_MS = 40000; // Apps Script側の応答が遅いことがあるため、短すぎる誤判定を避ける
   // 画像の記録はアプリ版（PWA）だけで使う（画像の送受信は受付窓口経由のため。Googleログイン版では表示のみの案内）
   var ENABLE_IMAGES = true;
-  var APP_BUILD = 'mx4g63s4';
+  var APP_BUILD = 'mx5ioukx';
   var ENABLE_CSV_EXPORT = true; // 福祉見聞録へのCSV書き出し（アプリ版だけ true。mkpwa.js が置き換える）
   var MAX_IMAGES = 4;
   var IMAGE_MAX_SIDE = 1600;     // 送る画像の長い辺（px）
@@ -5136,6 +5136,41 @@
     prog.open = name;
     if (prog.memoBase[k] === undefined) prog.memoBase[k] = progRowOf(v, prog.slot, name).memo;
   }
+  /**
+   * 様子・対応の欄を開く・閉じる・書くときに、画面が動かないようにする（2026-12-02 スマホ）。
+   * 行の画面上の位置を覚えておき、描き直しやキーボードの出入りのあとで同じ位置に戻す。
+   * キーボードで欄が隠れるときだけ、隠れない分だけずらす。
+   */
+  var progAnchor = null; // { name, top }：欄を開く前の、その行の画面上の位置
+  function progRowEl(name) { return el.pgList.querySelector('.pg-row[data-name="' + cssEscape(name) + '"]'); }
+  function progRowTop(name) { var row = progRowEl(name); return row ? row.getBoundingClientRect().top : null; }
+  function progPutRow(name, top) {
+    var row = progRowEl(name); if (!row || top == null) return;
+    var vv = window.visualViewport, off = vv ? vv.offsetTop : 0, h = vv ? vv.height : window.innerHeight;
+    var d = (row.getBoundingClientRect().top - off) - top; // 下へずれた分（＋）
+    var ta = row.querySelector('.pg-memo');
+    if (ta && document.activeElement === ta) { // 書いている欄がキーボードに隠れない範囲で戻す
+      var over = (ta.getBoundingClientRect().bottom - off - d) - (h - 8);
+      if (over > 0) d += over;
+    }
+    if (Math.abs(d) >= 1) window.scrollBy(0, d);
+  }
+  /** キーボードが出入りして画面の高さが落ち着いたあとにも、もう一度そろえる */
+  function progPutRowLater(name, top) {
+    var done = false, vv = window.visualViewport;
+    function again() { if (done) return; progPutRow(name, top); }
+    function onResize() { again(); }
+    if (vv) vv.addEventListener('resize', onResize);
+    setTimeout(again, 120);
+    setTimeout(again, 450);
+    setTimeout(function () { again(); done = true; if (vv) vv.removeEventListener('resize', onResize); }, 900);
+  }
+  /** 閉じるときに戻す位置：開く前の位置（覚えていなければ今の位置） */
+  function progCloseTop(name) {
+    var t = progAnchor && progAnchor.name === name ? progAnchor.top : progRowTop(name);
+    progAnchor = null;
+    return t;
+  }
   function progCloseRow(name) {
     var k = progKey(prog.slot, name);
     delete prog.drafts[k];
@@ -5355,6 +5390,21 @@
       if (e.target.classList.contains('pg-memo')) { d.memo = e.target.value; autoGrow(e.target); }
       if (e.target.classList.contains('pg-reason-text')) d.reasonText = e.target.value;
     });
+    // 様子・対応の欄をタップしたとき：ブラウザが欄を真ん中へ動かしても、行をタップ前の位置に戻す
+    var progTapTop = null;
+    function progNoteTap(e) {
+      var ta = e.target.closest && e.target.closest('.pg-memo');
+      progTapTop = ta ? { name: ta.closest('.pg-row').dataset.name, top: progRowTop(ta.closest('.pg-row').dataset.name), at: Date.now() } : null;
+    }
+    el.pgList.addEventListener('touchstart', progNoteTap, { passive: true });
+    el.pgList.addEventListener('mousedown', progNoteTap);
+    el.pgList.addEventListener('focusin', function (e) {
+      if (!e.target.classList.contains('pg-memo')) return;
+      var name = e.target.closest('.pg-row').dataset.name;
+      var top = progTapTop && progTapTop.name === name && Date.now() - progTapTop.at < 1500 ? progTapTop.top : progRowTop(name);
+      progTapTop = null;
+      progPutRowLater(name, top);
+    });
     el.pgList.addEventListener('focusout', function () {
       setTimeout(function () { if (prog.listDirty && !progTypingInList()) renderProgram(); }, 0);
     });
@@ -5432,17 +5482,21 @@
             if (f.memo !== undefined && prog.memoBase[k] !== undefined) payload.memoBase = prog.memoBase[k];
             progEnqueue('row', payload);
           }
+          var keepS = progCloseTop(name);
           progCloseRow(name);
           if (document.activeElement && el.pgList.contains(document.activeElement)) document.activeElement.blur();
           renderProgram();
+          progPutRow(name, keepS); progPutRowLater(name, keepS);
           return;
         }
         if (act.dataset.act === 'close') {
           var d = prog.drafts[k];
           if (d && d.memo !== undefined && d.memo.trim() !== r.memo && !window.confirm('書きかけのメモを消して閉じますか？')) return;
+          var keepC = progCloseTop(name);
           progCloseRow(name);
           if (document.activeElement && el.pgList.contains(document.activeElement)) document.activeElement.blur();
           renderProgram();
+          progPutRow(name, keepC); progPutRowLater(name, keepC);
           return;
         }
         if (act.dataset.act === 'remove') {
@@ -5454,20 +5508,29 @@
         }
       }
       if (e.target.closest('.pg-body')) {
+        var keepTop;
         if (prog.open === name) {
           var dd = prog.drafts[k];
           if (dd && dd.memo !== undefined && dd.memo.trim() !== r.memo) return; // 書きかけがあるときは、ボタンで閉じてもらう
+          keepTop = progCloseTop(name);
           progCloseRow(name);
         } else {
+          keepTop = progRowTop(name);
           if (prog.open) {
             var ok = prog.drafts[progKey(prog.slot, prog.open)];
             if (!(ok && ok.memo !== undefined)) progCloseRow(prog.open);
           }
           progOpenRow(name);
+          progAnchor = { name: name, top: keepTop };
         }
         renderProgram();
+        progPutRow(name, keepTop); // 上の行が閉じても、押した行は同じ位置のまま
         var memoEl = el.pgList.querySelector('.pg-row.open .pg-memo');
-        if (memoEl) { autoGrow(memoEl); if (!r.memo && !(r.mark === '△' || r.mark === '／')) memoEl.focus(); }
+        if (memoEl) {
+          autoGrow(memoEl);
+          // 自動で欄に入るときも、画面を真ん中へ動かさない（キーボードで隠れる分だけ、あとでずらす）
+          if (!r.memo && !(r.mark === '△' || r.mark === '／')) { try { memoEl.focus({ preventScroll: true }); } catch (e2) { memoEl.focus(); } }
+        }
       }
     });
 
