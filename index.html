@@ -622,6 +622,14 @@
   .pg-mark[data-m="△"] { background: var(--pending-soft); color: var(--pending); }
   .pg-mark[data-m="／"] { color: var(--muted); }
   .pg-mark:disabled { cursor: default; }
+  /* 出欠ロック（2026-12-02）：付けた直後だけ下に帯（ロックまでの残り）。ロック中に1回押すと揺れる */
+  .pg-mark { position: relative; overflow: hidden; -webkit-user-select: none; user-select: none; }
+  .pg-row .pg-chip { -webkit-user-select: none; user-select: none; }
+  .pg-mark .pg-left { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: var(--accent); transform-origin: left center; animation: pgDrain linear forwards; }
+  @keyframes pgDrain { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+  .pg-row.pg-shake .pg-mark, .pg-row.pg-shake .pg-inline, .pg-row.pg-shake .pg-rs2 { animation: pgShake .32s; }
+  @keyframes pgShake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
+  @media (prefers-reduced-motion: reduce) { .pg-row.pg-shake .pg-mark, .pg-row.pg-shake .pg-inline, .pg-row.pg-shake .pg-rs2 { animation: none; } }
   .pg-body { padding: 9px 12px; min-width: 0; cursor: pointer; }
   /* 名前の段は高さを固定（△／で理由のボタンが右に出ても、行の高さが変わらない） */
   .pg-head { display: flex; align-items: center; gap: 8px; height: 1.75rem; min-width: 0; }
@@ -1036,7 +1044,7 @@
   var CALL_TIMEOUT_MS = 40000; // Apps Script側の応答が遅いことがあるため、短すぎる誤判定を避ける
   // 画像の記録はアプリ版（PWA）だけで使う（画像の送受信は受付窓口経由のため。Googleログイン版では表示のみの案内）
   var ENABLE_IMAGES = true;
-  var APP_BUILD = 'mx5l3lil';
+  var APP_BUILD = 'mx5ltjpg';
   var ENABLE_CSV_EXPORT = true; // 福祉見聞録へのCSV書き出し（アプリ版だけ true。mkpwa.js が置き換える）
   var MAX_IMAGES = 4;
   var IMAGE_MAX_SIDE = 1600;     // 送る画像の長い辺（px）
@@ -4486,6 +4494,32 @@
   };
 
   function progKey(slot, target) { return slot + '|' + target; }
+
+  /* ---- 出欠ロック（2026-12-02：うっかりタップで印を変えないように） ----
+   * 空欄の人は1回で付く。自分で付けた・変えた直後の数秒は続けて変えられる。そのあとはロックし、
+   * 1回押しても変えず（揺れて案内）、すばやく2回押すと1つ進む。理由・選択制のボタンも同じ。
+   * ほかの職員が付けた印や、開き直したときにもう付いている印は、最初からロック。 */
+  var PROG_LOCK_MS = 5000, PROG_DOUBLE_MS = 450;
+  var progOpenUntil = {}, progTapAt = {};
+  function progLockKey(name) { return (prog.dateKey || '') + '|' + prog.slot + '|' + name; }
+  function progLocked(name, r) { return !!r.mark && Date.now() >= (progOpenUntil[progLockKey(name)] || 0); }
+  function progUnlock(name) { progOpenUntil[progLockKey(name)] = Date.now() + PROG_LOCK_MS; }
+  /** 操作してよいか（ロック中は2回目の押しで通す）。通したら、その人のロックを外し直す */
+  function progPass(name, r, row) {
+    if (!progLocked(name, r)) { progUnlock(name); return true; }
+    var k = progLockKey(name), t = Date.now();
+    if (progTapAt[k] && t - progTapAt[k] < PROG_DOUBLE_MS) { progTapAt[k] = 0; progUnlock(name); return true; }
+    progTapAt[k] = t;
+    if (row) { row.classList.remove('pg-shake'); void row.offsetWidth; row.classList.add('pg-shake'); }
+    var mouse = !!(window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches);
+    showToast(mouse ? '変えるときは、すばやく2回クリック' : '変えるときは、すばやく2回タップ');
+    return false;
+  }
+  /** 印の下の帯（ロックが外れている間だけ。残り時間から縮める） */
+  function progLockBarHtml(name, r) {
+    var left = (progOpenUntil[progLockKey(name)] || 0) - Date.now();
+    return r.mark && left > 0 ? '<span class="pg-left" style="animation-duration:' + left + 'ms"></span>' : '';
+  }
   function progNeedsText(mark, reason) { return mark === '△' || (mark === '／' && reason === 'その他'); }
   function emptySlot() { return { prog: '', choices: [], staff: [], review: '', by: '', at: '' }; }
   // 選択制プログラム：枠に2つの選択肢があるとき。〇・△の人は参加したプログラム（choice）を選ぶ
@@ -4935,7 +4969,7 @@
     var whoCls = 'pg-who' + (r._pending ? ' pg-sending' : '');
     var who = r._pending ? '送信待ち' : (r.by ? escapeHtml(r.by) + (r.at ? ' ' + escapeHtml(r.at) : '') : '');
     var html = '<div class="pg-row' + (open ? ' open' : '') + (prog.sheet === name ? ' pg-sheet-on' : '') + '" data-name="' + escapeHtml(name) + '">' +
-      '<button type="button" class="pg-mark" data-m="' + r.mark + '" aria-label="' + escapeHtml(progSplitName(name).name) + 'の出欠：' + (r.mark || '未記入') + '">' + r.mark + '</button>' +
+      '<button type="button" class="pg-mark" data-m="' + r.mark + '" aria-label="' + escapeHtml(progSplitName(name).name) + 'の出欠：' + (r.mark || '未記入') + (progLocked(name, r) ? '（変えるときは2回続けて押す）' : '') + '">' + r.mark + progLockBarHtml(name, r) + '</button>' +
       '<div class="pg-body"><div class="pg-head">' + (progSplitName(name).room ? '<span class="pg-room">' + escapeHtml(progSplitName(name).room) + '</span>' : '') + '<span class="pg-name">' + escapeHtml(progSplitName(name).name) + '</span>' +
       (r.temp ? '<span class="pg-temp">臨時</span>' : '') +
       inline1 + '</div>' + // 理由・プログラムのボタンは名前と同じ段の右側（行の高さを変えない）
@@ -5617,7 +5651,9 @@
       var v = progView(), r = progRowOf(v, prog.slot, name);
 
       if (e.target.closest('.pg-mark')) {
+        if (!progPass(name, r, row)) return; // ロック中は2回続けて押したときだけ変える
         var next = PROG_MARKS[(PROG_MARKS.indexOf(r.mark) + 1) % PROG_MARKS.length];
+        if (!next) delete progOpenUntil[progLockKey(name)];
         progEnqueue('row', { slot: prog.slot, target: name, fields: { mark: next } });
         if (prog.drafts[k]) delete prog.drafts[k].reasonText; // 理由は選び直し
         // 印を付けても記入欄は自動で開かない（理由や内容は、名前の部分をタップして開いたときに書く）
@@ -5627,6 +5663,7 @@
       }
       var cc = e.target.closest('[data-choice]');
       if (cc) { // 選択制：参加したプログラムを選ぶ（空の行なら〇も一緒に付ける。同じものをもう一度押すと選び直し）
+        if (!progPass(name, r, row)) return;
         var ch = cc.dataset.choice, cf = {};
         if (PROG_CHOICE_MARKS.indexOf(r.mark) === -1) { cf.mark = '〇'; cf.choice = ch; }
         else cf.choice = r.choice === ch ? '' : ch;
@@ -5636,6 +5673,7 @@
       }
       var rc = e.target.closest('[data-reason]');
       if (rc) {
+        if (!progPass(name, r, row)) return;
         var reason = r.reason === rc.dataset.reason ? '' : rc.dataset.reason;
         var fields = { reason: reason };
         if (!progNeedsText(r.mark, reason)) { fields.reasonText = ''; if (prog.drafts[k]) delete prog.drafts[k].reasonText; }
