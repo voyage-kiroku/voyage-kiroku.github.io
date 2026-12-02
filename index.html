@@ -666,6 +666,28 @@
   .pg-btn { font-size: .8rem; font-weight: 700; border-radius: 999px; padding: 7px 14px; background: var(--surface-2); color: var(--ink); }
   .pg-btn.primary { background: var(--accent); color: var(--accent-ink); }
   .pg-btn.danger { background: transparent; color: var(--danger); padding-left: 0; }
+  /* スマホ：様子・対応は下から出る小窓で書く（2026-12-02。名簿は動かさず、閉じたら元の位置） */
+  .pg-row.pg-sheet-on { background: var(--accent-soft); }
+  .pg-veil { position: fixed; inset: 0; z-index: 60; background: rgba(43,42,37,.28); touch-action: none; }
+  .pg-sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 61; background: var(--surface); color: var(--ink); border-radius: 18px 18px 0 0; box-shadow: 0 -6px 24px rgba(0,0,0,.18);
+    padding: 12px max(16px, env(safe-area-inset-right, 0px)) calc(12px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+    display: flex; flex-direction: column; gap: 10px; overflow: auto; }
+  .pg-sheet.kb { padding-bottom: 10px; }
+  .pg-s-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .pg-s-mark { flex: none; width: 2.6rem; height: 2.6rem; border-radius: 12px; font-size: 1.3rem; font-weight: 700; padding: 0; background: var(--surface-2); color: var(--ink); }
+  .pg-s-mark[data-m="〇"] { background: var(--good-soft); color: var(--good); }
+  .pg-s-mark[data-m="△"] { background: var(--pending-soft); color: var(--pending); }
+  .pg-s-mark[data-m="／"] { color: var(--muted); }
+  .pg-s-who { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; }
+  .pg-s-who .pg-name { font-size: 1.05rem; }
+  .pg-s-nav { flex: none; display: flex; gap: 4px; }
+  .pg-s-nav button { width: 2.4rem; height: 2.4rem; border-radius: 10px; padding: 0; background: var(--surface-2); color: var(--ink); font-size: 1rem; font-weight: 700; }
+  .pg-s-nav button:disabled { opacity: .35; cursor: default; }
+  .pg-sheet textarea { min-height: 5.5rem; max-height: 38vh; margin: 0; resize: none; }
+  .pg-sheet .pg-remote { margin: 0; }
+  .pg-s-confirm { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: .82rem; color: var(--danger); }
+  .pg-s-confirm span { flex: 1; min-width: 10em; }
+  @media (prefers-color-scheme: dark) { .pg-veil { background: rgba(0,0,0,.45); } }
   .pg-add { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px dashed var(--line); align-items: center; }
   .pg-add .pg-input { flex: 1; min-width: 0; height: 2.5rem; }
   .pg-note { font-size: .72rem; color: var(--muted); margin: 8px 18px 0; line-height: 1.6; }
@@ -1014,7 +1036,7 @@
   var CALL_TIMEOUT_MS = 40000; // Apps Script側の応答が遅いことがあるため、短すぎる誤判定を避ける
   // 画像の記録はアプリ版（PWA）だけで使う（画像の送受信は受付窓口経由のため。Googleログイン版では表示のみの案内）
   var ENABLE_IMAGES = true;
-  var APP_BUILD = 'mx5jg2au';
+  var APP_BUILD = 'mx5l3lil';
   var ENABLE_CSV_EXPORT = true; // 福祉見聞録へのCSV書き出し（アプリ版だけ true。mkpwa.js が置き換える）
   var MAX_IMAGES = 4;
   var IMAGE_MAX_SIDE = 1600;     // 送る画像の長い辺（px）
@@ -4896,6 +4918,12 @@
       (miss ? '<span class="pg-cnt need">プログラム未選択 <b>' + miss + '</b></span>' : '');
   }
 
+  /** 様子・対応の欄の案内文（理由によって変える） */
+  function progMemoPh(r) {
+    return r.mark === '△' ? (r.reason ? r.reason + 'の内容（例：10時から参加、11時に帰宅）や、様子・対応' : '遅刻・早退の内容や、様子・対応')
+      : (r.mark === '／' && r.reason === 'その他') ? '欠席の理由（その他）や、様子・対応' : '様子・対応';
+  }
+
   function progRowHtml(name, r, s) {
     var k = progKey(prog.slot, name), open = prog.open === name;
     var choiceMode = progIsChoice(s);
@@ -4906,7 +4934,7 @@
     var draft = prog.drafts[k] || {};
     var whoCls = 'pg-who' + (r._pending ? ' pg-sending' : '');
     var who = r._pending ? '送信待ち' : (r.by ? escapeHtml(r.by) + (r.at ? ' ' + escapeHtml(r.at) : '') : '');
-    var html = '<div class="pg-row' + (open ? ' open' : '') + '" data-name="' + escapeHtml(name) + '">' +
+    var html = '<div class="pg-row' + (open ? ' open' : '') + (prog.sheet === name ? ' pg-sheet-on' : '') + '" data-name="' + escapeHtml(name) + '">' +
       '<button type="button" class="pg-mark" data-m="' + r.mark + '" aria-label="' + escapeHtml(progSplitName(name).name) + 'の出欠：' + (r.mark || '未記入') + '">' + r.mark + '</button>' +
       '<div class="pg-body"><div class="pg-head">' + (progSplitName(name).room ? '<span class="pg-room">' + escapeHtml(progSplitName(name).room) + '</span>' : '') + '<span class="pg-name">' + escapeHtml(progSplitName(name).name) + '</span>' +
       (r.temp ? '<span class="pg-temp">臨時</span>' : '') +
@@ -4921,8 +4949,7 @@
       }
       // 遅刻・早退の内容や「その他」の理由も、様子・対応の欄にまとめて書く（2026-11-25：別の記入欄をやめた）
       var memo = draft.memo !== undefined ? draft.memo : r.memo;
-      var ph = r.mark === '△' ? (r.reason ? r.reason + 'の内容（例：10時から参加、11時に帰宅）や、様子・対応' : '遅刻・早退の内容や、様子・対応')
-        : (r.mark === '／' && r.reason === 'その他') ? '欠席の理由（その他）や、様子・対応' : '様子・対応';
+      var ph = progMemoPh(r);
       html += '<textarea class="pg-memo" placeholder="' + ph + '">' + escapeHtml(memo) + '</textarea>' +
         '<div class="pg-actions">' + (r.temp ? '<button type="button" class="pg-btn danger" data-act="remove">この参加者を外す</button>' : '<span></span>') +
         '<div class="pg-right"><button type="button" class="pg-btn" data-act="close">閉じる</button><button type="button" class="pg-btn primary" data-act="save">保存</button></div></div>';
@@ -5005,6 +5032,7 @@
         '<button type="button" class="pg-btn" data-act="add">追加</button></div>';
     }
     el.pgList.innerHTML = html;
+    progSheetSync();
     Object.keys(prog.flash).forEach(function (k) {
       var parts = k.split('|');
       if (parts[0] !== slot) return;
@@ -5180,6 +5208,158 @@
     progAnchor = null;
     return t;
   }
+  /* ---- スマホ：様子・対応の小窓（2026-12-02） ----
+   * 名前の部分をタップすると、名簿はそのままで下から小窓が出る。小窓が出ている間は名簿を止め、
+   * 閉じたら開く前のスクロール位置に戻す。小窓はキーボードのすぐ上に置く（visualViewport）。
+   * パソコン（900px以上）と小窓で開いた転記用の窓は、今までどおり行の中で書く。 */
+  var PROG_SHEET_MQ = window.matchMedia ? window.matchMedia('(max-width: 899px)') : null;
+  var progSheetEl = null, progSheetY = 0;
+  function progUseSheet() { return !!(PROG_SHEET_MQ && PROG_SHEET_MQ.matches) && !isPopout; }
+  function progSheetBuild() {
+    if (progSheetEl) return progSheetEl;
+    var veil = document.createElement('div');
+    veil.className = 'pg-veil'; veil.hidden = true;
+    var sh = document.createElement('div');
+    sh.className = 'pg-sheet'; sh.hidden = true;
+    sh.setAttribute('role', 'dialog'); sh.setAttribute('aria-modal', 'true'); sh.setAttribute('aria-label', '様子・対応を書く');
+    sh.innerHTML =
+      '<div class="pg-s-head"><button type="button" class="pg-s-mark" data-s="mark"></button>' +
+      '<div class="pg-s-who"><span class="pg-room"></span><span class="pg-name"></span></div>' +
+      '<div class="pg-s-nav"><button type="button" data-s="prev" aria-label="前の人へ">↑</button><button type="button" data-s="next" aria-label="次の人へ">↓</button></div></div>' +
+      '<p class="pg-remote" hidden></p>' +
+      '<textarea class="pg-s-text" rows="3"></textarea>' +
+      '<div class="pg-s-confirm" hidden><span>書きかけのメモを消して閉じますか？</span><button type="button" class="pg-btn" data-s="keep">書き続ける</button><button type="button" class="pg-btn" data-s="discard">消して閉じる</button></div>' +
+      '<div class="pg-actions"><button type="button" class="pg-btn danger" data-s="remove" hidden>この参加者を外す</button><span></span>' +
+      '<div class="pg-right"><button type="button" class="pg-btn" data-s="close">閉じる</button><button type="button" class="pg-btn primary" data-s="save">保存</button></div></div>';
+    document.body.appendChild(veil); document.body.appendChild(sh);
+    progSheetEl = { veil: veil, sheet: sh, mark: sh.querySelector('.pg-s-mark'), room: sh.querySelector('.pg-room'), name: sh.querySelector('.pg-name'),
+      prev: sh.querySelector('[data-s="prev"]'), next: sh.querySelector('[data-s="next"]'), remote: sh.querySelector('.pg-remote'),
+      text: sh.querySelector('.pg-s-text'), confirm: sh.querySelector('.pg-s-confirm'), actions: sh.querySelector('.pg-actions'), remove: sh.querySelector('[data-s="remove"]') };
+    progSheetEl.text.addEventListener('input', function () {
+      if (!prog.sheet) return;
+      var k = progKey(prog.slot, prog.sheet);
+      (prog.drafts[k] || (prog.drafts[k] = {})).memo = progSheetEl.text.value;
+    });
+    veil.addEventListener('click', progSheetTryClose);
+    sh.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-s]'); if (!b || !prog.sheet) return;
+      var s = b.dataset.s, name = prog.sheet;
+      if (s === 'save') { progSheetCommit(); progSheetHide(); }
+      else if (s === 'close') progSheetTryClose();
+      else if (s === 'keep') { progSheetConfirm(false); progSheetFocus(); }
+      else if (s === 'discard') { progCloseRow(name); progSheetHide(); }
+      else if (s === 'prev' || s === 'next') {
+        var names = progSheetNames(), i = names.indexOf(name) + (s === 'prev' ? -1 : 1);
+        if (i >= 0 && i < names.length) { progSheetCommit(); progSheetOpen(names[i]); }
+      } else if (s === 'mark') {
+        var r = progRowOf(progView(), prog.slot, name), k = progKey(prog.slot, name);
+        var nx = PROG_MARKS[(PROG_MARKS.indexOf(r.mark) + 1) % PROG_MARKS.length];
+        progEnqueue('row', { slot: prog.slot, target: name, fields: { mark: nx } });
+        if (prog.drafts[k]) delete prog.drafts[k].reasonText;
+        renderProgram();
+        progSheetFocus();
+      } else if (s === 'remove') {
+        if (!window.confirm((/(さん|様|くん|君|ちゃん)$/.test(name) ? name : name + 'さん') + 'を、この枠の臨時の参加者から外しますか？（付けた印やメモも消えます）')) return;
+        progCloseRow(name);
+        progSheetHide();
+        progEnqueue('row', { slot: prog.slot, target: name, remove: true });
+        renderProgram();
+      }
+    });
+    return progSheetEl;
+  }
+  function progSheetNames() {
+    return Array.prototype.map.call(el.pgList.querySelectorAll('.pg-row'), function (x) { return x.getAttribute('data-name'); });
+  }
+  /** 小窓をキーボードのすぐ上に置く */
+  function progSheetPlace() {
+    if (!progSheetEl || progSheetEl.sheet.hidden) return;
+    var vv = window.visualViewport;
+    var kb = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
+    progSheetEl.sheet.style.bottom = kb + 'px';
+    progSheetEl.sheet.classList.toggle('kb', kb > 40);
+    if (vv) progSheetEl.sheet.style.maxHeight = Math.max(200, vv.height - 24) + 'px';
+  }
+  /** 小窓が出ている間は名簿をスクロールさせない（欄の中のスクロールは残す） */
+  function progSheetStopScroll(e) { if (!(e.target.closest && e.target.closest('.pg-s-text'))) e.preventDefault(); }
+  function progSheetFocus() { var t = progSheetEl.text; try { t.focus({ preventScroll: true }); } catch (e) { t.focus(); } }
+  function progSheetConfirm(on) { progSheetEl.confirm.hidden = !on; progSheetEl.actions.hidden = on; }
+  /** 小窓の中身を、今の記録に合わせる（欄の文字は書きかけを優先） */
+  function progSheetFill(withText) {
+    var name = prog.sheet, r = progRowOf(progView(), prog.slot, name), k = progKey(prog.slot, name), sp = progSplitName(name);
+    var S = progSheetEl;
+    S.mark.textContent = r.mark || '　'; S.mark.dataset.m = r.mark;
+    S.mark.setAttribute('aria-label', '出欠：' + (r.mark || '未記入') + '（タップで切り替え）');
+    S.room.textContent = sp.room || ''; S.name.textContent = sp.name;
+    S.text.placeholder = progMemoPh(r);
+    if (withText) { var d = prog.drafts[k]; S.text.value = d && d.memo !== undefined ? d.memo : r.memo; }
+    var base = prog.memoBase[k];
+    var changed = base !== undefined && !r._pending && r.memo !== base;
+    S.remote.hidden = !changed;
+    if (changed) S.remote.textContent = '別の端末でメモが書き換えられました（' + (r.by || '') + '）。このまま保存すると、保存できない旨のお知らせが出ます。いったん閉じて開き直すと最新の内容から書けます。';
+    S.remove.hidden = !r.temp;
+    var names = progSheetNames(), i = names.indexOf(name);
+    S.prev.disabled = i <= 0; S.next.disabled = i < 0 || i >= names.length - 1;
+  }
+  function progSheetOpen(name) {
+    var S = progSheetBuild();
+    if (!prog.sheet) {
+      progSheetY = window.scrollY;
+      S.veil.hidden = false; S.sheet.hidden = false;
+      document.addEventListener('touchmove', progSheetStopScroll, { passive: false });
+      if (window.visualViewport) { visualViewport.addEventListener('resize', progSheetPlace); visualViewport.addEventListener('scroll', progSheetPlace); }
+    }
+    var k = progKey(prog.slot, name);
+    prog.sheet = name;
+    if (prog.memoBase[k] === undefined) prog.memoBase[k] = progRowOf(progView(), prog.slot, name).memo;
+    progSheetConfirm(false);
+    renderProgram();
+    progSheetFill(true);
+    progSheetPlace();
+    // タップの流れの中で欄に入る（iPhone でキーボードを出すため）。画面は動かさない
+    progSheetFocus();
+    try { S.text.setSelectionRange(S.text.value.length, S.text.value.length); } catch (e) { /* 何もしない */ }
+  }
+  /** 書いた内容を送る（変わっていなければ何もしない） */
+  function progSheetCommit() {
+    var name = prog.sheet; if (!name) return;
+    var k = progKey(prog.slot, name), r = progRowOf(progView(), prog.slot, name);
+    var memo = progSheetEl.text.value.trim();
+    if (memo !== r.memo) {
+      var payload = { slot: prog.slot, target: name, fields: { memo: memo } };
+      if (prog.memoBase[k] !== undefined) payload.memoBase = prog.memoBase[k];
+      progEnqueue('row', payload);
+    }
+    progCloseRow(name);
+  }
+  function progSheetTryClose() {
+    var name = prog.sheet; if (!name) return;
+    var r = progRowOf(progView(), prog.slot, name);
+    if (progSheetEl.text.value.trim() !== r.memo) { progSheetConfirm(true); return; }
+    progCloseRow(name);
+    progSheetHide();
+  }
+  function progSheetHide() {
+    if (!progSheetEl) return;
+    var S = progSheetEl;
+    prog.sheet = null;
+    S.text.blur();
+    S.veil.hidden = true; S.sheet.hidden = true;
+    document.removeEventListener('touchmove', progSheetStopScroll, { passive: false });
+    if (window.visualViewport) { visualViewport.removeEventListener('resize', progSheetPlace); visualViewport.removeEventListener('scroll', progSheetPlace); }
+    renderProgram();
+    // 開く前のスクロール位置へ戻す（キーボードが引っ込んだあとにもう一度だけ）
+    var y = progSheetY;
+    window.scrollTo(0, y);
+    setTimeout(function () { if (!prog.sheet) window.scrollTo(0, y); }, 350);
+  }
+  /** 一覧を描き直したとき：小窓の出欠・注意書きを合わせる。その人が一覧からいなくなったら閉じる */
+  function progSheetSync() {
+    if (!prog.sheet || !progSheetEl) return;
+    if (appMode !== 'prog' || progSheetNames().indexOf(prog.sheet) === -1) { prog.sheet = null; progSheetHide(); return; }
+    progSheetFill(false);
+  }
+
   function progCloseRow(name) {
     var k = progKey(prog.slot, name);
     delete prog.drafts[k];
@@ -5501,6 +5681,7 @@
           return;
         }
       }
+      if (e.target.closest('.pg-body') && progUseSheet()) { progSheetOpen(name); return; } // スマホは下から出る小窓で書く
       if (e.target.closest('.pg-body')) {
         var keepTop;
         if (prog.open === name) {
