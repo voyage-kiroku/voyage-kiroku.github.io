@@ -693,6 +693,18 @@
   .pg-s-nav button:disabled { opacity: .35; cursor: default; }
   .pg-sheet textarea { min-height: 5.5rem; max-height: 38vh; margin: 0; resize: none; }
   .pg-sheet .pg-remote { margin: 0; }
+  /* 別のプログラム（選択制でない枠で、1人だけ脳トレなどに参加）：2段目の左に札、開いた中に選ぶボタン */
+  .pg-alt { display: inline-block; font-size: .68rem; font-weight: 700; line-height: 1.5; padding: 0 7px; margin-right: 6px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); vertical-align: 1px; max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pg-cnt.alt b { color: var(--accent); }
+  .pg-altpick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: .78rem; color: var(--muted); }
+  .pg-edit .pg-altpick { margin-bottom: 8px; }
+  .pg-altpick .pg-alt-lbl { font-weight: 700; margin-right: 2px; }
+  .pg-altpick .pg-chip { font-size: .8rem; padding: 4px 11px; max-width: 12em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pg-altpick .pg-chip[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  .pg-altpick.off .pg-chip { opacity: .4; pointer-events: none; }
+  .pg-altpick .pg-alt-hint { flex-basis: 100%; font-size: .72rem; }
+  .pg-alt-other { display: flex; gap: 6px; flex-basis: 100%; }
+  .pg-alt-other .pg-input { flex: 1; min-width: 0; height: 2.3rem; }
   .pg-s-confirm { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: .82rem; color: var(--danger); }
   .pg-s-confirm span { flex: 1; min-width: 10em; }
   @media (prefers-color-scheme: dark) { .pg-veil { background: rgba(0,0,0,.45); } }
@@ -1044,7 +1056,7 @@
   var CALL_TIMEOUT_MS = 40000; // Apps Script側の応答が遅いことがあるため、短すぎる誤判定を避ける
   // 画像の記録はアプリ版（PWA）だけで使う（画像の送受信は受付窓口経由のため。Googleログイン版では表示のみの案内）
   var ENABLE_IMAGES = true;
-  var APP_BUILD = 'mx5ltjpg';
+  var APP_BUILD = 'mx87oyia';
   var ENABLE_CSV_EXPORT = true; // 福祉見聞録へのCSV書き出し（アプリ版だけ true。mkpwa.js が置き換える）
   var MAX_IMAGES = 4;
   var IMAGE_MAX_SIDE = 1600;     // 送る画像の長い辺（px）
@@ -4526,7 +4538,63 @@
   var PROG_CHOICE_MARKS = ['〇', '△'];
   function progIsChoice(s) { return !!(s && s.choices && s.choices.length === 2); }
   /** CSV・印刷に出すプログラム名（選択制で選んでいれば選んだもの、それ以外は枠のプログラム名） */
-  function progNameFor(s, r) { return (progIsChoice(s) && r && r.choice) ? r.choice : ((s && s.prog) || ''); }
+  /**
+   * 別のプログラム（2026-12-04）：選択制でない枠で、臨時に1〜2名だけ別のプログラム（脳トレなど）に参加したとき。
+   * 保存は選択制と同じ choice の欄。〇・△のときだけ。枠のプログラム名と同じなら「いつもの」扱い。
+   */
+  function progAltOf(s, r) {
+    if (progIsChoice(s) || !r || !r.choice || PROG_CHOICE_MARKS.indexOf(r.mark) === -1) return '';
+    return r.choice === ((s && s.prog) || '') ? '' : r.choice;
+  }
+  function progNameFor(s, r) { return (progIsChoice(s) && r && r.choice) ? r.choice : (progAltOf(s, r) || (s && s.prog) || ''); }
+  var progAltOtherFor = null; // 「＋ほか」の欄を開いている人
+  /** 開いた行・小窓の「参加したプログラム」：いつもの（枠のプログラム）＋この端末で入力したプログラム名＋ほか */
+  function progAltPickHtml(s, r, name) {
+    if (progIsChoice(s)) return '';
+    var can = PROG_CHOICE_MARKS.indexOf(r.mark) !== -1, cur = progAltOf(s, r), base = s.prog || '';
+    var cands = progHistoryNames().filter(function (n) { return n && n !== base; }).slice(0, 6);
+    if (cur && cands.indexOf(cur) === -1) cands.push(cur);
+    var other = can && progAltOtherFor === name;
+    return '<div class="pg-altpick' + (can ? '' : ' off') + '" role="group" aria-label="参加したプログラム"><span class="pg-alt-lbl">参加したプログラム</span>' +
+      '<button type="button" class="pg-chip" data-alt="" aria-pressed="' + !cur + '">' + escapeHtml(base || '枠のプログラム') + '（いつもの）</button>' +
+      cands.map(function (c) { return '<button type="button" class="pg-chip" data-alt="' + escapeHtml(c) + '" aria-pressed="' + (cur === c) + '">' + escapeHtml(c) + '</button>'; }).join('') +
+      '<button type="button" class="pg-chip" data-alt-other="1" aria-expanded="' + other + '">＋ほか</button>' +
+      (other ? '<div class="pg-alt-other"><input type="text" class="pg-input pg-alt-in" maxlength="50" autocomplete="off" enterkeyhint="done" placeholder="プログラム名（例：買い物同行）" aria-label="ほかのプログラム名"><button type="button" class="pg-btn" data-alt-ok="1">決定</button></div>' : '') +
+      (can ? '' : '<span class="pg-alt-hint">〇・△を付けると選べます</span>') + '</div>';
+  }
+  /** 「参加したプログラム」のボタンを押したとき（扱ったら true）。root は小窓か行 */
+  function progAltClick(e, name, root) {
+    var b = e.target.closest('[data-alt]'), o = e.target.closest('[data-alt-other]'), ok = e.target.closest('[data-alt-ok]');
+    if (!b && !o && !ok) return false;
+    var v = progView(), s = v.slots[prog.slot], r = progRowOf(v, prog.slot, name);
+    if (o) {
+      progAltOtherFor = progAltOtherFor === name ? null : name;
+      progAltBlurList();
+      renderProgram();
+      var inp = (root === 'sheet' && progSheetEl ? progSheetEl.sheet : el.pgList).querySelector('.pg-alt-in');
+      if (inp) { try { inp.focus({ preventScroll: true }); } catch (x) { inp.focus(); } }
+      return true;
+    }
+    var val = b ? b.dataset.alt : ((e.target.closest('.pg-alt-other') || document).querySelector('.pg-alt-in') || {}).value;
+    progAltSet(name, val);
+    return true;
+  }
+  /** 開いた行（パソコン）で欄に入ったままだと一覧が描き直されないので、先に外す（書きかけのメモは prog.drafts に残る） */
+  function progAltBlurList() { var a = document.activeElement; if (a && el.pgList && el.pgList.contains(a)) a.blur(); }
+  function progAltSet(name, val) {
+    var v = progView(), s = v.slots[prog.slot], r = progRowOf(v, prog.slot, name);
+    val = String(val || '').replace(/[\s　]+/g, ' ').trim().replace(/^[=+\-@]+/, '').trim();
+    if (val === (s.prog || '')) val = '';
+    progAltOtherFor = null;
+    var ae = document.activeElement; if (ae && ae.classList && ae.classList.contains('pg-alt-in')) ae.blur();
+    progAltBlurList();
+    if (PROG_CHOICE_MARKS.indexOf(r.mark) === -1) return;
+    if (val !== (r.choice || '')) {
+      progEnqueue('row', { slot: prog.slot, target: name, fields: { choice: val } });
+      if (val && progHistoryNames().indexOf(val) === -1) rememberProgName(val); // 新しい名前だけ候補に覚える（押したボタンの並びは変えない）
+    }
+    renderProgram();
+  }
   /** 選択制で、〇・△なのにプログラムを選んでいない */
   function progChoiceMissing(s, r) { return progIsChoice(s) && PROG_CHOICE_MARKS.indexOf(r.mark) !== -1 && s.choices.indexOf(r.choice) === -1; }
 
@@ -4952,6 +5020,13 @@
       (miss ? '<span class="pg-cnt need">プログラム未選択 <b>' + miss + '</b></span>' : '');
   }
 
+  /** 選択制でない枠：別のプログラムに参加した人の数（いるときだけ） */
+  function progAltCountHtml(v, slot, s, list) {
+    var n = {}, keys = [];
+    list.forEach(function (name) { var a = progAltOf(s, progRowOf(v, slot, name)); if (!a) return; if (!n[a]) { n[a] = 0; keys.push(a); } n[a]++; });
+    return keys.map(function (a) { return '<span class="pg-cnt alt">うち ' + escapeHtml(a) + ' <b>' + n[a] + '</b></span>'; }).join('');
+  }
+
   /** 様子・対応の欄の案内文（理由によって変える） */
   function progMemoPh(r) {
     return r.mark === '△' ? (r.reason ? r.reason + 'の内容（例：10時から参加、11時に帰宅）や、様子・対応' : '遅刻・早退の内容や、様子・対応')
@@ -4965,6 +5040,8 @@
     // 理由のボタンは、行を開いているときも同じ場所に出す（開いた中に別の理由の欄は出さない）
     var inline1 = choiceMode ? (r.mark === '／' ? progInlineReasonsHtml(r) : progChoiceHtml(s, r)) : progInlineReasonsHtml(r);
     var line2 = (choiceMode && r.mark === '△') ? progReasonLine2Html(r) : '';
+    var alt = progAltOf(s, r);
+    if (alt) line2 = '<span class="pg-alt" title="別のプログラムに参加">' + escapeHtml(alt) + '</span>' + line2;
     var draft = prog.drafts[k] || {};
     var whoCls = 'pg-who' + (r._pending ? ' pg-sending' : '');
     var who = r._pending ? '送信待ち' : (r.by ? escapeHtml(r.by) + (r.at ? ' ' + escapeHtml(r.at) : '') : '');
@@ -4984,7 +5061,7 @@
       // 遅刻・早退の内容や「その他」の理由も、様子・対応の欄にまとめて書く（2026-11-25：別の記入欄をやめた）
       var memo = draft.memo !== undefined ? draft.memo : r.memo;
       var ph = progMemoPh(r);
-      html += '<textarea class="pg-memo" placeholder="' + ph + '">' + escapeHtml(memo) + '</textarea>' +
+      html += progAltPickHtml(s, r, name) + '<textarea class="pg-memo" placeholder="' + ph + '">' + escapeHtml(memo) + '</textarea>' +
         '<div class="pg-actions">' + (r.temp ? '<button type="button" class="pg-btn danger" data-act="remove">この参加者を外す</button>' : '<span></span>') +
         '<div class="pg-right"><button type="button" class="pg-btn" data-act="close">閉じる</button><button type="button" class="pg-btn primary" data-act="save">保存</button></div></div>';
       html += '</div>';
@@ -5043,7 +5120,7 @@
       '<span class="pg-tot"><span class="pg-tot-slot">' + PROG_SLOT_LABEL[slot] + '　</span>' + list.length + '名</span>' +
       '<span class="pg-cnt">〇参加 <b>' + c['〇'] + '</b></span><span class="pg-cnt">△遅刻・早退 <b>' + c['△'] + '</b></span>' +
       '<span class="pg-cnt">／欠席 <b>' + c['／'] + '</b></span><span class="pg-cnt">未記入 <b>' + c[''] + '</b></span>' +
-      (progIsChoice(s) ? progChoiceCountHtml(v, slot, s, list) : '');
+      (progIsChoice(s) ? progChoiceCountHtml(v, slot, s, list) : progAltCountHtml(v, slot, s, list));
 
     // 振り返り
     if (document.activeElement !== el.pgReview && !prog.reviewDirty) el.pgReview.value = s.review;
@@ -5261,6 +5338,7 @@
       '<div class="pg-s-who"><span class="pg-room"></span><span class="pg-name"></span></div>' +
       '<div class="pg-s-nav"><button type="button" data-s="prev" aria-label="前の人へ">↑</button><button type="button" data-s="next" aria-label="次の人へ">↓</button></div></div>' +
       '<p class="pg-remote" hidden></p>' +
+      '<div class="pg-s-alt"></div>' +
       '<textarea class="pg-s-text" rows="3"></textarea>' +
       '<div class="pg-s-confirm" hidden><span>書きかけのメモを消して閉じますか？</span><button type="button" class="pg-btn" data-s="keep">書き続ける</button><button type="button" class="pg-btn" data-s="discard">消して閉じる</button></div>' +
       '<div class="pg-actions"><button type="button" class="pg-btn danger" data-s="remove" hidden>この参加者を外す</button><span></span>' +
@@ -5268,14 +5346,18 @@
     document.body.appendChild(veil); document.body.appendChild(sh);
     progSheetEl = { veil: veil, sheet: sh, mark: sh.querySelector('.pg-s-mark'), room: sh.querySelector('.pg-room'), name: sh.querySelector('.pg-name'),
       prev: sh.querySelector('[data-s="prev"]'), next: sh.querySelector('[data-s="next"]'), remote: sh.querySelector('.pg-remote'),
-      text: sh.querySelector('.pg-s-text'), confirm: sh.querySelector('.pg-s-confirm'), actions: sh.querySelector('.pg-actions'), remove: sh.querySelector('[data-s="remove"]') };
+      text: sh.querySelector('.pg-s-text'), alt: sh.querySelector('.pg-s-alt'), confirm: sh.querySelector('.pg-s-confirm'), actions: sh.querySelector('.pg-actions'), remove: sh.querySelector('[data-s="remove"]') };
     progSheetEl.text.addEventListener('input', function () {
       if (!prog.sheet) return;
       var k = progKey(prog.slot, prog.sheet);
       (prog.drafts[k] || (prog.drafts[k] = {})).memo = progSheetEl.text.value;
     });
     veil.addEventListener('click', progSheetTryClose);
+    sh.addEventListener('keydown', function (e) {
+      if (prog.sheet && e.target.classList && e.target.classList.contains('pg-alt-in') && e.key === 'Enter' && !e.isComposing) { e.preventDefault(); progAltSet(prog.sheet, e.target.value); }
+    });
     sh.addEventListener('click', function (e) {
+      if (prog.sheet && progAltClick(e, prog.sheet, 'sheet')) return;
       var b = e.target.closest('[data-s]'); if (!b || !prog.sheet) return;
       var s = b.dataset.s, name = prog.sheet;
       if (s === 'save') { progSheetCommit(); progSheetHide(); }
@@ -5315,7 +5397,7 @@
     if (vv) progSheetEl.sheet.style.maxHeight = Math.max(200, vv.height - 24) + 'px';
   }
   /** 小窓が出ている間は名簿をスクロールさせない（欄の中のスクロールは残す） */
-  function progSheetStopScroll(e) { if (!(e.target.closest && e.target.closest('.pg-s-text'))) e.preventDefault(); }
+  function progSheetStopScroll(e) { if (!(e.target.closest && e.target.closest('.pg-s-text, .pg-alt-in'))) e.preventDefault(); }
   function progSheetFocus() { var t = progSheetEl.text; try { t.focus({ preventScroll: true }); } catch (e) { t.focus(); } }
   function progSheetConfirm(on) { progSheetEl.confirm.hidden = !on; progSheetEl.actions.hidden = on; }
   /** 小窓の中身を、今の記録に合わせる（欄の文字は書きかけを優先） */
@@ -5332,6 +5414,10 @@
     S.remote.hidden = !changed;
     if (changed) S.remote.textContent = '別の端末でメモが書き換えられました（' + (r.by || '') + '）。このまま保存すると、保存できない旨のお知らせが出ます。いったん閉じて開き直すと最新の内容から書けます。';
     S.remove.hidden = !r.temp;
+    // 参加したプログラム（「ほか」に書いている途中は作り直さない）
+    if (!(document.activeElement && document.activeElement.classList.contains('pg-alt-in') && S.alt.contains(document.activeElement))) {
+      S.alt.innerHTML = progAltPickHtml(progView().slots[prog.slot], r, name);
+    }
     var names = progSheetNames(), i = names.indexOf(name);
     S.prev.disabled = i <= 0; S.next.disabled = i < 0 || i >= names.length - 1;
   }
@@ -5344,6 +5430,7 @@
       if (window.visualViewport) { visualViewport.addEventListener('resize', progSheetPlace); visualViewport.addEventListener('scroll', progSheetPlace); }
     }
     var k = progKey(prog.slot, name);
+    if (prog.sheet !== name) progAltOtherFor = null;
     prog.sheet = name;
     if (prog.memoBase[k] === undefined) prog.memoBase[k] = progRowOf(progView(), prog.slot, name).memo;
     progSheetConfirm(false);
@@ -5641,6 +5728,7 @@
     }
     el.pgList.addEventListener('keydown', function (e) {
       if (e.target.id === 'pgAddName' && e.key === 'Enter' && !e.isComposing) { e.preventDefault(); progAddTemp(); }
+      if (e.target.classList.contains('pg-alt-in') && e.key === 'Enter' && !e.isComposing) { var ar = e.target.closest('.pg-row'); if (ar) { e.preventDefault(); progAltSet(ar.dataset.name, e.target.value); } }
     });
     el.pgList.addEventListener('click', function (e) {
       var act = e.target.closest('[data-act]');
@@ -5661,6 +5749,7 @@
         renderProgram();
         return;
       }
+      if (progAltClick(e, name, 'row')) return; // 開いた行の「参加したプログラム」
       var cc = e.target.closest('[data-choice]');
       if (cc) { // 選択制：参加したプログラムを選ぶ（空の行なら〇も一緒に付ける。同じものをもう一度押すと選び直し）
         if (!progPass(name, r, row)) return;
@@ -6217,7 +6306,7 @@
           reason = '【' + (r.mark === '△' ? (r.reason || '遅刻・早退') : '欠席' + (r.reason ? '・' + r.reason : '')) +
             (progNeedsText(r.mark, r.reason) && r.reasonText ? '：' + r.reasonText : '') + '】';
         }
-        var pick = (progIsChoice(s) && r.choice) ? '［' + r.choice + '］' : ''; // 選択制：参加したプログラム
+        var pick = (progIsChoice(s) && r.choice) ? '［' + r.choice + '］' : progAltOf(s, r) ? '［' + progAltOf(s, r) + '］' : ''; // 選択制・別のプログラム：参加したプログラム
         return '<tr><td class="mk">' + r.mark + '</td><td>' + escapeHtml(progSplitName(n).name) + (r.temp ? '（臨時）' : '') + '</td><td>' + escapeHtml(pick + reason + (r.memo || '')) + '</td></tr>';
       }).join('');
       return '<section class="pp-sec"><div class="pp-hd"><b>プログラム記録</b><span>' + escapeHtml(reiwaLabel(prog.dateKey)) + '</span></div>' +
