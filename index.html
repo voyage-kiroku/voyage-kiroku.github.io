@@ -1056,7 +1056,7 @@
   var CALL_TIMEOUT_MS = 40000; // Apps Script側の応答が遅いことがあるため、短すぎる誤判定を避ける
   // 画像の記録はアプリ版（PWA）だけで使う（画像の送受信は受付窓口経由のため。Googleログイン版では表示のみの案内）
   var ENABLE_IMAGES = true;
-  var APP_BUILD = 'mx88qeax';
+  var APP_BUILD = 'mx8bgeko';
   var ENABLE_CSV_EXPORT = true; // 福祉見聞録へのCSV書き出し（アプリ版だけ true。mkpwa.js が置き換える）
   var MAX_IMAGES = 4;
   var IMAGE_MAX_SIDE = 1600;     // 送る画像の長い辺（px）
@@ -5070,6 +5070,7 @@
     return html + '</div>';
   }
 
+  var progAddDraft = ''; // 臨時の参加者の欄に書きかけの名前（一覧を描き直しても消さない）
   function progTypingInList() {
     var a = document.activeElement;
     return !!a && el.pgList.contains(a) && (a.tagName === 'TEXTAREA' || a.tagName === 'INPUT');
@@ -5139,7 +5140,7 @@
         : '<p class="pg-empty-list">プログラムの名簿がまだありません。管理者が利用者マスタのB列「プログラム（並び順）」に数字を入れると、ここに並びます。</p>';
       // 臨時の参加者：名前を自由に入力して追加（何人でも）。利用者マスタの名前は候補として出す（空き部屋・体験者・業務連絡などは出さない）
       var others = targetList.filter(function (t) { return list.indexOf(t) === -1 && !/^\d+[\s　]*$/.test(t) && !/体験者|業務連絡|申し送り/.test(t); });
-      html += '<div class="pg-add"><input type="text" class="pg-input" id="pgAddName" list="pgAddList" maxlength="40" autocomplete="off" enterkeyhint="done" placeholder="＋ 臨時の参加者（名前を入力）" aria-label="臨時の参加者の名前">' +
+      html += '<div class="pg-add"><input type="text" class="pg-input" id="pgAddName" value="' + escapeHtml(progAddDraft) + '" list="pgAddList" maxlength="40" autocomplete="off" enterkeyhint="done" placeholder="＋ 臨時の参加者（名前を入力）" aria-label="臨時の参加者の名前">' +
         '<datalist id="pgAddList">' + others.map(function (t) { return '<option value="' + escapeHtml(t) + '">'; }).join('') + '</datalist>' +
         '<button type="button" class="pg-btn" data-act="add">追加</button></div>';
     }
@@ -5695,12 +5696,15 @@
 
     // 一覧の操作
     el.pgList.addEventListener('input', function (e) {
+      if (e.target.id === 'pgAddName') { progAddDraft = e.target.value; return; }
       var row = e.target.closest('.pg-row'); if (!row) return;
       var k = progKey(prog.slot, row.dataset.name);
       var d = prog.drafts[k] || (prog.drafts[k] = {});
       if (e.target.classList.contains('pg-memo')) { d.memo = e.target.value; autoGrow(e.target); }
       if (e.target.classList.contains('pg-reason-text')) d.reasonText = e.target.value;
     });
+    // 2026-12-04：「追加」を押した瞬間に欄から外れると一覧が描き直され、ボタンが作り直されて押したことにならなかった。押しても欄から外さない
+    el.pgList.addEventListener('mousedown', function (e) { if (e.target.closest('[data-act="add"]')) e.preventDefault(); });
     el.pgList.addEventListener('focusout', function () {
       setTimeout(function () { if (prog.listDirty && !progTypingInList()) renderProgram(); }, 0);
     });
@@ -5723,7 +5727,7 @@
       if (progNames(progView(), prog.slot).indexOf(name) !== -1) { showToast(progHonor(name) + 'は、もう一覧にいます'); return; }
       progEnqueue('row', { slot: prog.slot, target: name, fields: {} });
       showToast(progHonor(name) + 'を臨時の参加者に追加しました');
-      inp.value = '';
+      inp.value = ''; progAddDraft = '';
       inp.blur();
       renderProgram();
     }
