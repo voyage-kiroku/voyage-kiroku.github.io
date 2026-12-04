@@ -1056,7 +1056,7 @@
   var CALL_TIMEOUT_MS = 40000; // Apps Script側の応答が遅いことがあるため、短すぎる誤判定を避ける
   // 画像の記録はアプリ版（PWA）だけで使う（画像の送受信は受付窓口経由のため。Googleログイン版では表示のみの案内）
   var ENABLE_IMAGES = true;
-  var APP_BUILD = 'mx87oyia';
+  var APP_BUILD = 'mx88qeax';
   var ENABLE_CSV_EXPORT = true; // 福祉見聞録へのCSV書き出し（アプリ版だけ true。mkpwa.js が置き換える）
   var MAX_IMAGES = 4;
   var IMAGE_MAX_SIDE = 1600;     // 送る画像の長い辺（px）
@@ -4548,11 +4548,13 @@
   }
   function progNameFor(s, r) { return (progIsChoice(s) && r && r.choice) ? r.choice : (progAltOf(s, r) || (s && s.prog) || ''); }
   var progAltOtherFor = null; // 「＋ほか」の欄を開いている人
-  /** 開いた行・小窓の「参加したプログラム」：いつもの（枠のプログラム）＋この端末で入力したプログラム名＋ほか */
+  // 「参加したプログラム」に出す候補（2026-12-04 ユーザー指定：脳トレ・居室清掃＋ほか。変えるときはここを書き換える）
+  var PROG_ALT_CANDS = ['脳トレ', '居室清掃'];
+  /** 開いた行・小窓の「参加したプログラム」：いつもの（枠のプログラム）＋決まった候補＋ほか */
   function progAltPickHtml(s, r, name) {
     if (progIsChoice(s)) return '';
     var can = PROG_CHOICE_MARKS.indexOf(r.mark) !== -1, cur = progAltOf(s, r), base = s.prog || '';
-    var cands = progHistoryNames().filter(function (n) { return n && n !== base; }).slice(0, 6);
+    var cands = PROG_ALT_CANDS.filter(function (n) { return n !== base; });
     if (cur && cands.indexOf(cur) === -1) cands.push(cur);
     var other = can && progAltOtherFor === name;
     return '<div class="pg-altpick' + (can ? '' : ' off') + '" role="group" aria-label="参加したプログラム"><span class="pg-alt-lbl">参加したプログラム</span>' +
@@ -4591,7 +4593,6 @@
     if (PROG_CHOICE_MARKS.indexOf(r.mark) === -1) return;
     if (val !== (r.choice || '')) {
       progEnqueue('row', { slot: prog.slot, target: name, fields: { choice: val } });
-      if (val && progHistoryNames().indexOf(val) === -1) rememberProgName(val); // 新しい名前だけ候補に覚える（押したボタンの並びは変えない）
     }
     renderProgram();
   }
