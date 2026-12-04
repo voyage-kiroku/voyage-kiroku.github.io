@@ -193,6 +193,13 @@
   .slack-dlg .slack-err { margin: 8px 0 0; font-size: .8rem; color: var(--danger); }
   .slack-dlg .slack-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
   .slack-dlg .slack-actions .op-btn { font-size: .85rem; padding: 8px 14px; }
+  .slack-dlg label.slack-chk { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: .85rem; font-weight: 500; color: var(--ink); }
+  .slack-dlg .slack-at { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+  .slack-dlg .slack-at select { width: auto; max-width: 100%; flex: 1 1 12rem; }
+  .slack-dlg .slack-people { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .slack-dlg .slack-people:empty { display: none; }
+  .slack-dlg .slack-person { display: inline-flex; align-items: center; gap: 4px; background: var(--accent-soft); color: var(--accent-soft-ink); border-radius: 999px; padding: 3px 4px 3px 10px; font-size: .8rem; font-weight: 700; }
+  .slack-dlg .slack-person button { border: 0; background: transparent; color: inherit; font-size: .9rem; line-height: 1; padding: 2px 6px; cursor: pointer; }
   .chip-pending { background: var(--pending-soft); color: var(--pending); }
   /* タグ（記録の分類）。付いているときだけ札の並びに出す */
   .chip-tag { background: var(--surface); color: var(--accent); border: 1px solid var(--accent); font-weight: 600; }
@@ -1069,7 +1076,7 @@
   var CALL_TIMEOUT_MS = 40000; // Apps Script側の応答が遅いことがあるため、短すぎる誤判定を避ける
   // 画像の記録はアプリ版（PWA）だけで使う（画像の送受信は受付窓口経由のため。Googleログイン版では表示のみの案内）
   var ENABLE_IMAGES = true;
-  var APP_BUILD = 'mx8m4ojy';
+  var APP_BUILD = 'mx8or3co';
   var ENABLE_CSV_EXPORT = true; // 福祉見聞録へのCSV書き出し（アプリ版だけ true。mkpwa.js が置き換える）
   var MAX_IMAGES = 4;
   var IMAGE_MAX_SIDE = 1600;     // 送る画像の長い辺（px）
@@ -1548,7 +1555,7 @@
   var FN_TO_ACTION = {
     getBootstrap: 'bootstrap', getRecords: 'getRecords', addRecord: 'addRecord', updateRecord: 'updateRecord',
     deleteRecord: 'deleteRecord', toggleTranscribed: 'toggleTranscribed', searchRecords: 'searchRecords', uploadImage: 'uploadImage', getImage: 'getImage', getHandovers: 'getHandovers', setHandoverDone: 'setHandoverDone', addComment: 'addComment', updateComment: 'updateComment', deleteComment: 'deleteComment', getProgram: 'getProgram', saveProgramRow: 'saveProgramRow', saveProgramRows: 'saveProgramRows', saveProgramSlot: 'saveProgramSlot', exportKenbunCsv: 'exportKenbunCsv', markTranscribedBulk: 'markTranscribedBulk', kenbunImportPreview: 'kenbunImportPreview', kenbunImportCommit: 'kenbunImportCommit',
-    postToSlack: 'postToSlack', getSummary: 'getSummary', getSummaryHistory: 'getSummaryHistory', saveSummaryText: 'saveSummaryText', saveSummaryLayout: 'saveSummaryLayout'
+    postToSlack: 'postToSlack', getSlackMembers: 'getSlackMembers', getSummary: 'getSummary', getSummaryHistory: 'getSummaryHistory', saveSummaryText: 'saveSummaryText', saveSummaryLayout: 'saveSummaryLayout'
   };
 
   /** 画面側の呼び出し名（Googleログイン版と同じ）を、受付窓口の操作に変換する */
@@ -3715,18 +3722,64 @@
     d.innerHTML =
       '<h2>📢 Slackで全体に周知</h2>' +
       '<label for="slackChannel">投稿先</label><select id="slackChannel"></select>' +
+      '<label>@を付ける（通知したい人）</label>' +
+      '<div class="slack-at"><label class="slack-chk"><input type="checkbox" id="slackAtChannel"> @channel（チャンネルの全員）</label>' +
+      '<select id="slackPerson" aria-label="@を付ける人を追加"><option value="">＋ 個人を追加…</option></select></div>' +
+      '<div class="slack-people"></div>' +
       '<label for="slackText">投稿する文面（直してから送れます）</label><textarea id="slackText"></textarea>' +
       '<p class="slack-note">末尾に「支援記録ノートより・投稿：あなたの名前」が付きます。写真は送りません。</p>' +
       '<p class="slack-err" hidden></p>' +
       '<div class="slack-actions"><button type="button" class="op-btn" data-act="cancel">やめる</button><button type="button" class="op-btn save" data-act="send">Slackに送る</button></div>';
     document.body.appendChild(d);
-    slackDlg = { dlg: d, channel: d.querySelector('#slackChannel'), text: d.querySelector('#slackText'), err: d.querySelector('.slack-err'), send: d.querySelector('[data-act="send"]'), item: null, opId: '', busy: false };
+    slackDlg = { dlg: d, channel: d.querySelector('#slackChannel'), text: d.querySelector('#slackText'), err: d.querySelector('.slack-err'), send: d.querySelector('[data-act="send"]'), atChannel: d.querySelector('#slackAtChannel'), person: d.querySelector('#slackPerson'), people: d.querySelector('.slack-people'), picked: [], item: null, opId: '', busy: false };
     d.querySelector('[data-act="cancel"]').addEventListener('click', function () { if (!slackDlg.busy) d.close(); });
     d.addEventListener('cancel', function (e) { if (slackDlg.busy) e.preventDefault(); });
     slackDlg.text.addEventListener('input', function () { slackDlg.opId = uid(); }); // 直したら別の投稿として扱う
     slackDlg.channel.addEventListener('change', function () { slackDlg.opId = uid(); });
+    slackDlg.atChannel.addEventListener('change', function () { slackDlg.opId = uid(); });
+    slackDlg.person.addEventListener('change', function () {
+      var id = slackDlg.person.value;
+      slackDlg.person.value = '';
+      if (!id || slackDlg.picked.indexOf(id) !== -1) return;
+      slackDlg.picked.push(id); slackDlg.opId = uid(); renderSlackPeople();
+    });
+    slackDlg.people.addEventListener('click', function (e) {
+      var b = e.target.closest('button[data-id]'); if (!b) return;
+      slackDlg.picked = slackDlg.picked.filter(function (id) { return id !== b.getAttribute('data-id'); });
+      slackDlg.opId = uid(); renderSlackPeople();
+    });
     slackDlg.send.addEventListener('click', sendSlackPost);
     return slackDlg;
+  }
+  // Slackのメンバー一覧（@を付ける人）。確認窓を最初に開いたときに読み込み、開き直しても使い回す
+  var slackMembers = null, slackMembersLoading = false;
+  function slackMemberName(id) {
+    for (var i = 0; slackMembers && i < slackMembers.length; i++) if (slackMembers[i].id === id) return slackMembers[i].name;
+    return id;
+  }
+  function renderSlackPeople() {
+    var x = slackDlg;
+    x.people.innerHTML = x.picked.map(function (id) {
+      return '<span class="slack-person">@' + escapeHtml(slackMemberName(id)) + '<button type="button" data-id="' + escapeHtml(id) + '" aria-label="' + escapeHtml(slackMemberName(id)) + 'を外す">×</button></span>';
+    }).join('');
+    var opts = '<option value="">' + (slackMembers ? '＋ 個人を追加…' : slackMembersLoading ? '（名前の一覧を読み込み中…）' : '（名前の一覧を読み込めませんでした）') + '</option>';
+    (slackMembers || []).forEach(function (m) {
+      if (x.picked.indexOf(m.id) === -1) opts += '<option value="' + escapeHtml(m.id) + '">@' + escapeHtml(m.name) + '</option>';
+    });
+    x.person.innerHTML = opts;
+    x.person.disabled = !slackMembers;
+  }
+  function loadSlackMembers() {
+    if (slackMembers || slackMembersLoading) return;
+    slackMembersLoading = true;
+    callServer('getSlackMembers', {}, 30000).then(function (res) {
+      slackMembersLoading = false;
+      if (res && res.ok !== false) slackMembers = res.members || [];
+      if (slackDlg) renderSlackPeople();
+    }).catch(function () {
+      slackMembersLoading = false;
+      if (slackDlg) renderSlackPeople();
+    });
   }
   function openSlackDialog(item) {
     if (!slackChannels.length) return;
@@ -3735,6 +3788,9 @@
     x.channel.innerHTML = slackChannels.map(function (c) { return '<option value="' + escapeHtml(c.id) + '">#' + escapeHtml(c.name) + '</option>'; }).join('');
     x.channel.value = slackDefaultChannel(item);
     x.text.value = slackDefaultText(item);
+    x.atChannel.checked = false; x.picked = [];
+    loadSlackMembers();
+    renderSlackPeople();
     x.err.hidden = true;
     x.send.disabled = false; x.send.textContent = 'Slackに送る';
     if (item.slack && item.slack.length) { x.err.hidden = false; x.err.textContent = 'この記録はすでに周知しています（' + item.slack[item.slack.length - 1] + '）。もう一度送ると2回目の投稿になります。'; }
@@ -3748,7 +3804,7 @@
     if (!navigator.onLine) { x.err.hidden = false; x.err.textContent = '電波がないため送れません。つながってからもう一度押してください。'; return; }
     x.busy = true; x.send.disabled = true; x.send.textContent = '送信中…'; x.err.hidden = true;
     var item = x.item;
-    callServer('postToSlack', { id: item.id, dateKey: item.dateKey || viewDateKey, channel: x.channel.value, text: x.text.value, opId: x.opId }, 30000).then(function (res) {
+    callServer('postToSlack', { id: item.id, dateKey: item.dateKey || viewDateKey, channel: x.channel.value, text: x.text.value, mentions: { channel: x.atChannel.checked, users: x.picked.slice() }, opId: x.opId }, 30000).then(function (res) {
       x.busy = false;
       if (!res || res.ok === false) throw { message: (res && res.error) || '送れませんでした。' };
       // 一覧は baseRecords から作り直すので、元の記録にも札の情報を入れる（item は表示用の写しのことがある）
