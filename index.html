@@ -182,6 +182,17 @@
   }
   .chip-target { background: var(--surface-2); color: var(--muted); border: 1px solid var(--line); }
   .chip-mine { background: var(--good-soft); color: var(--good); }
+  .chip-slack { background: var(--accent-soft); color: var(--accent-soft-ink); }
+  .slack-dlg { width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); border: 1px solid var(--line); border-radius: 14px; padding: 16px; background: var(--surface); color: var(--ink); box-shadow: var(--shadow); }
+  .slack-dlg::backdrop { background: rgba(0,0,0,.35); }
+  .slack-dlg h2 { margin: 0 0 10px; font-size: 1rem; }
+  .slack-dlg label { display: block; font-size: .8rem; font-weight: 700; color: var(--muted); margin: 10px 0 4px; }
+  .slack-dlg select, .slack-dlg textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: .9rem; }
+  .slack-dlg textarea { min-height: 9rem; max-height: 50dvh; resize: vertical; }
+  .slack-dlg .slack-note { margin: 6px 0 0; font-size: .74rem; color: var(--muted); }
+  .slack-dlg .slack-err { margin: 8px 0 0; font-size: .8rem; color: var(--danger); }
+  .slack-dlg .slack-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+  .slack-dlg .slack-actions .op-btn { font-size: .85rem; padding: 8px 14px; }
   .chip-pending { background: var(--pending-soft); color: var(--pending); }
   /* タグ（記録の分類）。付いているときだけ札の並びに出す */
   .chip-tag { background: var(--surface); color: var(--accent); border: 1px solid var(--accent); font-weight: 600; }
@@ -1058,7 +1069,7 @@
   var CALL_TIMEOUT_MS = 40000; // Apps Script側の応答が遅いことがあるため、短すぎる誤判定を避ける
   // 画像の記録はアプリ版（PWA）だけで使う（画像の送受信は受付窓口経由のため。Googleログイン版では表示のみの案内）
   var ENABLE_IMAGES = true;
-  var APP_BUILD = 'mx8hopju';
+  var APP_BUILD = 'mx8m4ojy';
   var ENABLE_CSV_EXPORT = true; // 福祉見聞録へのCSV書き出し（アプリ版だけ true。mkpwa.js が置き換える）
   var MAX_IMAGES = 4;
   var IMAGE_MAX_SIDE = 1600;     // 送る画像の長い辺（px）
@@ -1082,6 +1093,7 @@
   var tagList = [];           // タグの一覧（タグマスタ）
   var tagColors = {};         // タグ名 → 枠の色（タグマスタのB列）
   var tagCases = {};          // タグ名 → [見聞録の大項目, 中項目]（タグマスタのC・D列）
+  var slackChannels = [];     // Slackの投稿先 [{ name, id, tags }]（設定シート「Slack投稿先」。空ならボタンを出さない）
   var retiredTags = [];       // 入力のボタンに出さないタグ（タグマスタのE列「入力で使わない」。絞り込みでは選べる）
   var EXCLUDE_TAG_KEY = 'srn.excludeTag'; // 絞り込みの「除くタグ」（毎朝使うので端末に覚えておく）
   var composeTags = [];       // 新しい記録に付けるタグ
@@ -1536,7 +1548,7 @@
   var FN_TO_ACTION = {
     getBootstrap: 'bootstrap', getRecords: 'getRecords', addRecord: 'addRecord', updateRecord: 'updateRecord',
     deleteRecord: 'deleteRecord', toggleTranscribed: 'toggleTranscribed', searchRecords: 'searchRecords', uploadImage: 'uploadImage', getImage: 'getImage', getHandovers: 'getHandovers', setHandoverDone: 'setHandoverDone', addComment: 'addComment', updateComment: 'updateComment', deleteComment: 'deleteComment', getProgram: 'getProgram', saveProgramRow: 'saveProgramRow', saveProgramRows: 'saveProgramRows', saveProgramSlot: 'saveProgramSlot', exportKenbunCsv: 'exportKenbunCsv', markTranscribedBulk: 'markTranscribedBulk', kenbunImportPreview: 'kenbunImportPreview', kenbunImportCommit: 'kenbunImportCommit',
-    getSummary: 'getSummary', getSummaryHistory: 'getSummaryHistory', saveSummaryText: 'saveSummaryText', saveSummaryLayout: 'saveSummaryLayout'
+    postToSlack: 'postToSlack', getSummary: 'getSummary', getSummaryHistory: 'getSummaryHistory', saveSummaryText: 'saveSummaryText', saveSummaryLayout: 'saveSummaryLayout'
   };
 
   /** 画面側の呼び出し名（Googleログイン版と同じ）を、受付窓口の操作に変換する */
@@ -1552,7 +1564,7 @@
       if (fnName === 'getBootstrap') {
         var p = res.profile || {};
         return { ok: true, email: p.email, staffName: p.staffName, staffColor: p.staffColor, role: p.role || '', night: !!res.night,
-          targets: res.targets, staffNames: res.staffNames, tags: res.tags, tagColors: res.tagColors, tagCases: res.tagCases, retiredTags: res.retiredTags, programMembers: res.programMembers, programStaff: res.programStaff, caseItems: res.caseItems, canExportCsv: res.canExportCsv, dateKey: res.dateKey, records: res.records };
+          targets: res.targets, staffNames: res.staffNames, tags: res.tags, tagColors: res.tagColors, tagCases: res.tagCases, retiredTags: res.retiredTags, programMembers: res.programMembers, programStaff: res.programStaff, caseItems: res.caseItems, canExportCsv: res.canExportCsv, slackChannels: res.slackChannels || [], dateKey: res.dateKey, records: res.records };
       }
       return res;
     });
@@ -1907,6 +1919,7 @@
     }
     me = { email: data.email, staffName: data.staffName, staffColor: data.staffColor || '' };
     applyNightMode();
+    slackChannels = data.slackChannels || []; // 一覧を描く前に入れておく（周知ボタンを出すかどうかに使う）
     if (appMode === 'people' && !pp.editing && !pp.order) ppLoad(true).catch(function () { /* 表示は ppLoad が出す */ });
     if (data.dateKey === viewDateKey) baseRecords = data.records; // 読み込み中に日付を切り替えた場合は古い日の記録で上書きしない
     persistStore();
@@ -3541,6 +3554,7 @@
     var li = document.createElement('li');
     li.className = 'entry' + (item._pending ? ' is-pending' : '') + (handoverDone ? ' handover-done' : '');
     var ops = '<button class="op-btn copy-btn">コピー</button>';
+    if (slackChannels.length && !item._pending && !inHandover) ops += '<button class="op-btn slack-btn" title="この記録をSlackで全体に周知する">📢 周知</button>';
     ops += item.canEdit
       ? '<button class="op-btn edit-btn">編集</button><button class="op-btn danger del-btn">削除</button>'
       : '<span class="locked-note">本人のみ編集可</span>';
@@ -3559,6 +3573,7 @@
           (isDefaultCase(item.caseMajor, item.caseMinor) ? ''
             : '<span class="chip chip-case" title="福祉見聞録のケース項目">' + escapeHtml(item.caseMajor + '／' + item.caseMinor) + '</span>') +
           (item.imported ? '<span class="chip chip-imported" title="福祉見聞録のCSVから取り込んだ記録（福祉見聞録へのCSVには出しません）">見聞録から取込</span>' : '') +
+          (item.slack && item.slack.length ? '<span class="chip chip-slack" title="' + escapeHtml(item.slack.join('\n')) + '">📢 Slack周知済み</span>' : '') +
           (item.canEdit && !item._pending ? '<span class="chip chip-mine">自分の記録</span>' : '') +
           (item._pending ? '<span class="chip chip-pending">未送信</span>' : '') +
         '</div>' +
@@ -3615,6 +3630,8 @@
     }
 
     card.querySelector('.copy-btn').addEventListener('click', function () { copyText(String(item.content || '')); });
+    var slackBtn = card.querySelector('.slack-btn');
+    if (slackBtn) slackBtn.addEventListener('click', function () { openSlackDialog(item); });
     card.querySelector('.more-btn').addEventListener('click', function () {
       expandedIds[item.id] = !expandedIds[item.id];
       refreshClamp(card);
@@ -3675,6 +3692,86 @@
       });
     }
     renderResults();
+  }
+
+  // ---------- Slackで周知（2026-12） ----------
+  // 記録カードの「📢 周知」→ 投稿先を選び、文面を確かめて（直して）送る。送るのはサーバー（Bot）。
+  var slackDlg = null;
+  function slackDefaultText(item) {
+    var head = '【' + (item.target || '全体') + '】' + monthDayLabel(item.dateKey) + ' ' + (item.time || '');
+    return head + '\n' + String(item.content || '').trim() + '\n（記録：' + (item.staffName || '') + '）';
+  }
+  function slackDefaultChannel(item) {
+    var tags = item.tags || [];
+    for (var i = 0; i < slackChannels.length; i++) {
+      if (slackChannels[i].tags.some(function (t) { return tags.indexOf(t) !== -1; })) return slackChannels[i].id;
+    }
+    return slackChannels[0].id;
+  }
+  function buildSlackDialog() {
+    var d = document.createElement('dialog');
+    d.className = 'slack-dlg';
+    d.setAttribute('aria-label', 'Slackで周知');
+    d.innerHTML =
+      '<h2>📢 Slackで全体に周知</h2>' +
+      '<label for="slackChannel">投稿先</label><select id="slackChannel"></select>' +
+      '<label for="slackText">投稿する文面（直してから送れます）</label><textarea id="slackText"></textarea>' +
+      '<p class="slack-note">末尾に「支援記録ノートより・投稿：あなたの名前」が付きます。写真は送りません。</p>' +
+      '<p class="slack-err" hidden></p>' +
+      '<div class="slack-actions"><button type="button" class="op-btn" data-act="cancel">やめる</button><button type="button" class="op-btn save" data-act="send">Slackに送る</button></div>';
+    document.body.appendChild(d);
+    slackDlg = { dlg: d, channel: d.querySelector('#slackChannel'), text: d.querySelector('#slackText'), err: d.querySelector('.slack-err'), send: d.querySelector('[data-act="send"]'), item: null, opId: '', busy: false };
+    d.querySelector('[data-act="cancel"]').addEventListener('click', function () { if (!slackDlg.busy) d.close(); });
+    d.addEventListener('cancel', function (e) { if (slackDlg.busy) e.preventDefault(); });
+    slackDlg.text.addEventListener('input', function () { slackDlg.opId = uid(); }); // 直したら別の投稿として扱う
+    slackDlg.channel.addEventListener('change', function () { slackDlg.opId = uid(); });
+    slackDlg.send.addEventListener('click', sendSlackPost);
+    return slackDlg;
+  }
+  function openSlackDialog(item) {
+    if (!slackChannels.length) return;
+    var x = slackDlg || buildSlackDialog();
+    x.item = item; x.opId = uid(); x.busy = false;
+    x.channel.innerHTML = slackChannels.map(function (c) { return '<option value="' + escapeHtml(c.id) + '">#' + escapeHtml(c.name) + '</option>'; }).join('');
+    x.channel.value = slackDefaultChannel(item);
+    x.text.value = slackDefaultText(item);
+    x.err.hidden = true;
+    x.send.disabled = false; x.send.textContent = 'Slackに送る';
+    if (item.slack && item.slack.length) { x.err.hidden = false; x.err.textContent = 'この記録はすでに周知しています（' + item.slack[item.slack.length - 1] + '）。もう一度送ると2回目の投稿になります。'; }
+    x.dlg.showModal();
+    x.text.focus();
+  }
+  function sendSlackPost() {
+    var x = slackDlg;
+    if (!x || x.busy || !x.item) return;
+    if (!x.text.value.trim()) { x.err.hidden = false; x.err.textContent = '文面を入れてください。'; return; }
+    if (!navigator.onLine) { x.err.hidden = false; x.err.textContent = '電波がないため送れません。つながってからもう一度押してください。'; return; }
+    x.busy = true; x.send.disabled = true; x.send.textContent = '送信中…'; x.err.hidden = true;
+    var item = x.item;
+    callServer('postToSlack', { id: item.id, dateKey: item.dateKey || viewDateKey, channel: x.channel.value, text: x.text.value, opId: x.opId }, 30000).then(function (res) {
+      x.busy = false;
+      if (!res || res.ok === false) throw { message: (res && res.error) || '送れませんでした。' };
+      // 一覧は baseRecords から作り直すので、元の記録にも札の情報を入れる（item は表示用の写しのことがある）
+      [item].concat(baseRecords || [], (lastSearch && lastSearch.records) || []).forEach(function (r) {
+        if (r && r.id === item.id && (r.slack || []).indexOf(res.label) === -1) r.slack = (r.slack || []).concat([res.label]);
+      });
+      persistStore();
+      x.dlg.close();
+      showToast('Slackに投稿しました');
+      rerenderAfterSlack();
+    }).catch(function (err) {
+      x.busy = false; x.send.disabled = false; x.send.textContent = 'もう一度送る';
+      x.err.hidden = false;
+      x.err.textContent = err && err.isTimeout ? '応答がありません。Slackに届いているか確かめてから、必要ならもう一度送ってください。'
+        : (err && err.message && err.message !== 'network' ? err.message : '送れませんでした。電波の良い場所でもう一度押してください。');
+    });
+  }
+  /** 札を出すため、いま見えている一覧を描き直す */
+  function rerenderAfterSlack() {
+    try {
+      if (viewMode === 'filter' && lastSearch) renderResults();
+      else render();
+    } catch (e) { /* 次の更新で出る */ }
   }
 
   // ---------- コピー ----------
