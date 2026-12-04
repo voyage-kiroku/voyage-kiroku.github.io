@@ -206,6 +206,10 @@
   .tag-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
   /* 福祉見聞録のケース項目（大項目／中項目）。既定（日常生活／日中の様子）以外のときだけ札を出す */
   .case-box select { margin-bottom: 10px; }
+  .writer-box { margin-bottom: 8px; }
+  .writer-box select { width: 100%; font-weight: 700; }
+  .writer-box.need select { border-color: #c2410c; background: #fff4ec; color: #9a3412; }
+  .writer-box .writer-note { display: block; font-size: .74rem; color: var(--muted); margin-top: 2px; }
   .chip-case { background: var(--surface-2); color: var(--ink); border: 1px dashed var(--muted); }
   .chip-imported { background: var(--surface-2); color: var(--muted); border: 1px solid var(--line); }
   .tag-btn { font-size: .76rem; font-weight: 700; padding: 6px 11px; border-radius: 999px; background: var(--surface); color: var(--muted); border: 1px solid var(--line); }
@@ -936,6 +940,11 @@
         title="オンの間は、記録に「朝MTG」のタグが自動で付きます。8:30〜9:30 は自動でオン、9:30 に自動でオフ（Alt＋M）">☀ 朝MTG</button>
     </div>
     <div class="draft-note" id="draftNote" role="status" hidden></div>
+    <div class="writer-box" id="writerBox" hidden>
+      <label class="hint" for="writerSelect">記入者（だれが書いたか）</label>
+      <select id="writerSelect"></select>
+      <span class="writer-note">共有アカウントで入力するときは、記入者を選ばないと記録できません。何も入力しないまま15分たつと空に戻ります。</span>
+    </div>
     <div class="field-row">
       <div>
         <label class="hint" for="targetSelect">対象者（メンバー）</label>
@@ -1076,7 +1085,7 @@
   var CALL_TIMEOUT_MS = 40000; // Apps Script側の応答が遅いことがあるため、短すぎる誤判定を避ける
   // 画像の記録はアプリ版（PWA）だけで使う（画像の送受信は受付窓口経由のため。Googleログイン版では表示のみの案内）
   var ENABLE_IMAGES = true;
-  var APP_BUILD = 'mx8or3co';
+  var APP_BUILD = 'mx8pxhmc';
   var ENABLE_CSV_EXPORT = true; // 福祉見聞録へのCSV書き出し（アプリ版だけ true。mkpwa.js が置き換える）
   var MAX_IMAGES = 4;
   var IMAGE_MAX_SIDE = 1600;     // 送る画像の長い辺（px）
@@ -1136,6 +1145,8 @@
     conflictCloseBtn: document.getElementById('conflictCloseBtn'),
     composeCard: document.getElementById('composeCard'),
     targetSelect: document.getElementById('targetSelect'),
+    writerBox: document.getElementById('writerBox'),
+    writerSelect: document.getElementById('writerSelect'),
     timeInput: document.getElementById('timeInput'),
     contentInput: document.getElementById('contentInput'),
     draftNote: document.getElementById('draftNote'),
@@ -1485,12 +1496,12 @@
     try {
       var raw = localStorage.getItem(STORE_KEY);
       var s = raw ? JSON.parse(raw) : {};
-      return { me: s.me || null, baseRecords: s.baseRecords || [], queue: s.queue || [], dateKey: s.dateKey || null, tempIdMap: s.tempIdMap || {}, targets: s.targets || [], staffNames: s.staffNames || [], tags: s.tags || [], tagColors: s.tagColors || {}, tagCases: s.tagCases || {}, retiredTags: s.retiredTags || [], caseItems: s.caseItems, canExportCsv: s.canExportCsv };
+      return { me: s.me || null, baseRecords: s.baseRecords || [], queue: s.queue || [], dateKey: s.dateKey || null, tempIdMap: s.tempIdMap || {}, targets: s.targets || [], staffNames: s.staffNames || [], tags: s.tags || [], tagColors: s.tagColors || {}, tagCases: s.tagCases || {}, retiredTags: s.retiredTags || [], caseItems: s.caseItems, canExportCsv: s.canExportCsv, writerChoices: s.writerChoices || [] };
     } catch (e) { return { me: null, baseRecords: [], queue: [], dateKey: null, tempIdMap: {}, targets: [], staffNames: [], tags: [], tagColors: {}, tagCases: {}, retiredTags: [] }; }
   }
   function persistStore() {
     try {
-      localStorage.setItem(STORE_KEY, JSON.stringify({ me: me, baseRecords: baseRecords, queue: queue, dateKey: viewDateKey, tempIdMap: tempIdMap, targets: targetList, staffNames: staffNameList, tags: tagList, tagColors: tagColors, tagCases: tagCases, retiredTags: retiredTags, caseItems: caseItems, canExportCsv: canExportCsv }));
+      localStorage.setItem(STORE_KEY, JSON.stringify({ me: me, baseRecords: baseRecords, queue: queue, dateKey: viewDateKey, tempIdMap: tempIdMap, targets: targetList, staffNames: staffNameList, tags: tagList, tagColors: tagColors, tagCases: tagCases, retiredTags: retiredTags, caseItems: caseItems, canExportCsv: canExportCsv, writerChoices: writerChoices }));
     } catch (e) { /* 容量不足・プライベートモード等は無視 */ }
   }
 
@@ -1571,7 +1582,7 @@
       if (fnName === 'getBootstrap') {
         var p = res.profile || {};
         return { ok: true, email: p.email, staffName: p.staffName, staffColor: p.staffColor, role: p.role || '', night: !!res.night,
-          targets: res.targets, staffNames: res.staffNames, tags: res.tags, tagColors: res.tagColors, tagCases: res.tagCases, retiredTags: res.retiredTags, programMembers: res.programMembers, programStaff: res.programStaff, caseItems: res.caseItems, canExportCsv: res.canExportCsv, slackChannels: res.slackChannels || [], dateKey: res.dateKey, records: res.records };
+          targets: res.targets, staffNames: res.staffNames, tags: res.tags, tagColors: res.tagColors, tagCases: res.tagCases, retiredTags: res.retiredTags, programMembers: res.programMembers, programStaff: res.programStaff, caseItems: res.caseItems, canExportCsv: res.canExportCsv, slackChannels: res.slackChannels || [], writerChoices: res.writerChoices || [], dateKey: res.dateKey, records: res.records };
       }
       return res;
     });
@@ -1714,6 +1725,8 @@
     tagCases = stored.tagCases || {};
     retiredTags = stored.retiredTags || [];
     canExportCsv = ENABLE_CSV_EXPORT && !!stored.canExportCsv;
+    writerChoices = stored.writerChoices || [];
+    initWriter();
     setCaseItems(stored.caseItems);
     if (targetList.length) populateSelect(el.targetSelect, targetList, true);
     renderComposeTags();
@@ -1940,6 +1953,8 @@
     tagColors = data.tagColors || {};
     tagCases = data.tagCases || {};
     retiredTags = data.retiredTags || [];
+    writerChoices = data.writerChoices || [];
+    renderWriterSelect();
     renderComposeTags();
     setCaseItems(data.caseItems);
     canExportCsv = ENABLE_CSV_EXPORT && !!data.canExportCsv;
@@ -2176,6 +2191,13 @@
       el.timeInput.focus();
       return;
     }
+    var writer = currentWriter();
+    if (isSharedAccount() && !writer) {
+      el.writerBox.classList.add('need');
+      showError('記入者を選んでください（共有アカウントで入力するときは、だれが書いたかを選びます）。');
+      el.writerSelect.focus();
+      return;
+    }
     clearError();
 
     var op = {
@@ -2195,6 +2217,7 @@
     var kase = readCaseSelect(el.caseSelect);
     op.payload.caseMajor = kase[0];
     op.payload.caseMinor = kase[1];
+    if (writer) { op.payload.writerEmail = writer; saveWriter(writer); } // 続けて書くときのため、選んだ記入者を覚え直す
     fillCaseSelect(el.caseSelect); // 次の記録は「自動（タグから）」に戻す（タグを入れ直したあと renderComposeTags が表示を合わせる）
     composeImages = [];
     composeTags = (mtgMode.on && mtgTagAvailable()) ? [MTG_TAG] : []; // 朝MTGモード中は次の記録にもタグを付けておく
@@ -2240,7 +2263,7 @@
 
   /** base には「編集を始めたときの内容」を入れ、サーバー側で別の端末からの更新と競合していないか確かめる */
   /** newImages を渡したときだけ画像も差し替える（Googleログイン版では渡さないので、画像はそのまま） */
-  function requestUpdate(item, newTime, newTarget, newContent, newImages, newTags, newDateKey, newCase) {
+  function requestUpdate(item, newTime, newTarget, newContent, newImages, newTags, newDateKey, newCase, newWriter) {
     var payload = {
       id: item.id, dateKey: item.dateKey, time: newTime, target: newTarget, content: newContent,
       base: { time: item.time, target: item.target, content: item.content, tags: item.tags || [] }
@@ -2248,6 +2271,7 @@
     if (newImages) payload.images = newImages;
     if (newTags) payload.tags = newTags;
     if (newCase) { payload.caseMajor = newCase[0]; payload.caseMinor = newCase[1]; }
+    if (newWriter !== undefined) payload.writerEmail = newWriter;
     var moving = newDateKey && newDateKey !== item.dateKey;
     if (moving) payload.newDateKey = newDateKey;
     mutatePendingAddOrEnqueue(item.id, function (addOp) {
@@ -2258,6 +2282,7 @@
       if (newImages) addOp.payload.images = newImages;
       if (newTags) addOp.payload.tags = newTags;
       if (newCase) { addOp.payload.caseMajor = newCase[0]; addOp.payload.caseMinor = newCase[1]; }
+      if (newWriter !== undefined) addOp.payload.writerEmail = newWriter;
     }, 'update', payload);
   }
 
@@ -2793,6 +2818,7 @@
           tags: op.payload.tags || [],
           caseMajor: op.payload.caseMajor || '', caseMinor: op.payload.caseMinor || ''
         };
+        if (op.payload.writerEmail) body.writerEmail = op.payload.writerEmail; // 共有アカウントで選んだ記入者
         if (op.payload.images && op.payload.images.length) body.images = sentImages(op.payload.images);
         return callServer('addRecord', body);
       });
@@ -2991,7 +3017,8 @@
           staffName: me.staffName, staffColor: me.staffColor || '', staffEmail: me.email,
           target: op.payload.target, content: op.payload.content,
           transcribed: !!op.payload.transcribed, images: op.payload.images || [], tags: op.payload.tags || [],
-          caseMajor: op.payload.caseMajor || '', caseMinor: op.payload.caseMinor || '', canEdit: true, _pending: true
+          caseMajor: op.payload.caseMajor || '', caseMinor: op.payload.caseMinor || '', canEdit: true, _pending: true,
+          writerEmail: op.payload.writerEmail || '', writerName: writerNameOf(op.payload.writerEmail)
         };
       } else if (op.type === 'update' && map[op.id] && op.payload.newDateKey && op.payload.newDateKey !== viewDateKey) {
         delete map[op.id];
@@ -3000,6 +3027,7 @@
         if (op.payload.images) map[op.id].images = op.payload.images;
         if (op.payload.tags) map[op.id].tags = op.payload.tags;
         if (op.payload.caseMajor !== undefined) { map[op.id].caseMajor = op.payload.caseMajor; map[op.id].caseMinor = op.payload.caseMinor; }
+        if (op.payload.writerEmail !== undefined) { map[op.id].writerEmail = op.payload.writerEmail; map[op.id].writerName = writerNameOf(op.payload.writerEmail); }
       } else if (op.type === 'delete') {
         delete map[op.id];
       } else if (op.type === 'toggle' && map[op.id]) {
@@ -3010,6 +3038,81 @@
     var list = Object.keys(map).map(function (k) { return map[k]; });
     list.sort(function (a, b) { return a.time < b.time ? -1 : a.time > b.time ? 1 : 0; });
     return list;
+  }
+
+  // ---------- 共有アカウント（ボヤージュ）の記入者（2026-12-04） ----------
+  // 共有アカウントでログインしているときだけ（サーバーが選択肢を渡したときだけ）、入力欄に「記入者」を出す。
+  // 選ばないと記録できない。選んだ人は端末に覚え、何も入力しないまま15分たつと空に戻す（交代したときの取り違えを防ぐ）。
+  var writerChoices = [];   // [{ name, email }]（共有アカウント以外は空）
+  var WRITER_KEY = 'srn.writer';
+  var WRITER_KEEP_MS = 15 * 60 * 1000;
+  var writerTouchAt = 0;
+  function isSharedAccount() { return writerChoices.length > 0; }
+  function writerNameOf(email) {
+    var e = String(email || '').toLowerCase();
+    if (!e) return '';
+    for (var i = 0; i < writerChoices.length; i++) if (writerChoices[i].email === e) return writerChoices[i].name;
+    return e;
+  }
+  /** カード・印刷の記録者：共有アカウントの記録で記入者があれば「ボヤージュ（記入：高坂 希衣）」 */
+  function staffLabel(item) {
+    return (item.staffName || '') + (item.writerName ? '（記入：' + item.writerName + '）' : '');
+  }
+  function loadWriter() {
+    try {
+      var x = JSON.parse(localStorage.getItem(WRITER_KEY) || 'null');
+      if (x && x.email && Date.now() - Number(x.at || 0) < WRITER_KEEP_MS) { writerTouchAt = Number(x.at); return String(x.email); }
+    } catch (e) { /* 覚えられなくても、選び直せばよい */ }
+    return '';
+  }
+  function saveWriter(email) {
+    writerTouchAt = Date.now();
+    try {
+      if (email) localStorage.setItem(WRITER_KEY, JSON.stringify({ email: email, at: writerTouchAt }));
+      else localStorage.removeItem(WRITER_KEY);
+    } catch (e) { /* 同上 */ }
+  }
+  function currentWriter() {
+    var v = el.writerSelect.value;
+    return v && writerChoices.some(function (c) { return c.email === v; }) ? v : '';
+  }
+  function fillWriterOptions(select, value) {
+    select.innerHTML = '<option value="">― 記入者を選んでください ―</option>' +
+      writerChoices.map(function (c) { return '<option value="' + escapeHtml(c.email) + '">' + escapeHtml(c.name) + '</option>'; }).join('');
+    select.value = writerChoices.some(function (c) { return c.email === value; }) ? value : '';
+  }
+  function renderWriterSelect() {
+    el.writerBox.hidden = !isSharedAccount();
+    if (!isSharedAccount()) return;
+    fillWriterOptions(el.writerSelect, currentWriter() || loadWriter());
+    el.writerBox.classList.toggle('need', !el.writerSelect.value);
+  }
+  /** 何も入力しないまま15分たったら空に戻す（30秒ごと・画面に戻ったとき） */
+  function checkWriterExpiry() {
+    if (!isSharedAccount() || !el.writerSelect.value) return;
+    if (Date.now() - writerTouchAt >= WRITER_KEEP_MS) {
+      saveWriter('');
+      el.writerSelect.value = '';
+      el.writerBox.classList.add('need');
+      showToast('しばらく入力がなかったので、記入者を空に戻しました');
+    }
+  }
+  function initWriter() {
+    if (!el.writerSelect.dataset.bound) {
+      el.writerSelect.dataset.bound = '1';
+      el.writerSelect.addEventListener('change', function () {
+        saveWriter(currentWriter());
+        el.writerBox.classList.toggle('need', !el.writerSelect.value);
+        if (el.writerSelect.value) clearError();
+      });
+      // 書いている間は「入力している」とみなして、覚えている時間を延ばす
+      var touch = function () { if (currentWriter() && Date.now() - writerTouchAt > 30000) saveWriter(currentWriter()); };
+      el.contentInput.addEventListener('input', touch);
+      el.targetSelect.addEventListener('change', touch);
+      setInterval(checkWriterExpiry, 30000);
+      document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') checkWriterExpiry(); });
+    }
+    renderWriterSelect();
   }
 
   // ---------- 朝MTGを隠す（日ごとの一覧のみ。端末に記憶） ----------
@@ -3572,7 +3675,7 @@
       '<div class="entry-card">' +
         '<div class="entry-meta">' +
           '<span class="chip chip-target">' + escapeHtml(item.target) + '</span>' +
-          '<span class="chip chip-staff"' + (colorKey(item.staffColor) ? ' data-color="' + colorKey(item.staffColor) + '"' : '') + '>' + escapeHtml(item.staffName) + '</span>' +
+          '<span class="chip chip-staff"' + (colorKey(item.staffColor) ? ' data-color="' + colorKey(item.staffColor) + '"' : '') + '>' + escapeHtml(staffLabel(item)) + '</span>' +
           (item.tags || []).map(function (t) {
             var k = tagColorKey(t);
             return '<span class="chip chip-tag"' + (k ? ' data-color="' + k + '"' : '') + '>' + escapeHtml(t) + '</span>';
@@ -3706,7 +3809,7 @@
   var slackDlg = null;
   function slackDefaultText(item) {
     var head = '【' + (item.target || '全体') + '】' + monthDayLabel(item.dateKey) + ' ' + (item.time || '');
-    return head + '\n' + String(item.content || '').trim() + '\n（記録：' + (item.staffName || '') + '）';
+    return head + '\n' + String(item.content || '').trim() + '\n（記録：' + (item.writerName || item.staffName || '') + '）';
   }
   function slackDefaultChannel(item) {
     var tags = item.tags || [];
@@ -4056,7 +4159,7 @@
       html += '<p class="sign-head">サインから記入者を変える記録：' + ok.length + '件</p><ul class="sign-list">' +
         ok.map(function (x) {
           return '<li>' + head(x) + '<span class="to">' + who(x.fromName, x.fromCode) + ' → ' + who(x.toName, x.toCode) + '</span>' +
-            '<span class="why">' + signText(x) + '</span></li>';
+            '<span class="why">' + (x.chosen ? '入力のときに選んだ記入者' + (signText(x) ? '（' + signText(x) + '）' : '') : signText(x)) + '</span></li>';
         }).join('') + '</ul>';
     }
     if (pick.length) {
@@ -4586,7 +4689,7 @@
         '<td>' + escapeHtml(shortDateLabel(r.dateKey)) + '</td>' +
         '<td>' + escapeHtml(r.time) + '</td>' +
         '<td>' + escapeHtml(r.target) + '</td>' +
-        '<td>' + escapeHtml(r.staffName) + '</td>' +
+        '<td>' + escapeHtml(staffLabel(r)) + '</td>' +
         '<td class="c">' + ((r.tags && r.tags.length) ? escapeHtml('【' + r.tags.join('／') + '】') + '<br>' : '') + escapeHtml(r.content) + ((r.images && r.images.length) ? '\n（画像' + r.images.length + '枚）' : '') +
           commentsOf(r).map(function (c) { return '\n［コメント］' + escapeHtml(c.name) + '（' + escapeHtml(c.at || '') + '）：' + escapeHtml(c.body); }).join('') + '</td>' +
         '<td class="t">' + (r.transcribed ? '済' : '') + '</td>' +
@@ -4612,8 +4715,10 @@
     editingId = item.id;
     var viewEl = card.querySelector('.entry-view');
     var targetOptions = Array.from(el.targetSelect.options).map(function (o) { return o.value; });
+    var editWriter = isSharedAccount() && item.canEdit;
     viewEl.outerHTML =
       '<div class="edit-form">' +
+        (editWriter ? '<div class="writer-box edit-writer-box"><label class="hint">記入者（だれが書いたか）</label><select class="edit-writer"></select></div>' : '') +
         '<div class="field-row">' +
           '<div><label class="hint">対象者</label><select class="edit-target"></select></div>' +
           '<div><label class="hint">時刻</label><input type="time" class="edit-time" value="' + escapeHtml(item.time) + '"></div>' +
@@ -4638,6 +4743,13 @@
     if (targetOptions.indexOf(item.target) === -1) targetOptions.unshift(item.target);
     populateSelect(card.querySelector('.edit-target'), targetOptions);
     card.querySelector('.edit-target').value = item.target;
+    if (editWriter) {
+      var ew = card.querySelector('.edit-writer');
+      fillWriterOptions(ew, item.writerEmail || '');
+      var ewBox = card.querySelector('.edit-writer-box');
+      ewBox.classList.toggle('need', !ew.value);
+      ew.addEventListener('change', function () { ewBox.classList.toggle('need', !ew.value); });
+    }
     applyTimeMode(card.querySelector('.edit-time'));
     bindAutoGrow(card.querySelector('.edit-content'));
     var editTags = (item.tags || []).slice();
@@ -4691,13 +4803,24 @@
         showError('日付は今日までの日を選んでください。');
         return;
       }
+      var newWriter;
+      if (editWriter) {
+        newWriter = card.querySelector('.edit-writer').value;
+        if (!newWriter) {
+          card.querySelector('.edit-writer-box').classList.add('need');
+          showError('記入者を選んでください（共有アカウントの記録は、だれが書いたかを選びます）。');
+          card.querySelector('.edit-writer').focus();
+          return;
+        }
+      }
       var values = { time: time, target: card.querySelector('.edit-target').value, content: content, dateKey: newDate };
+      if (newWriter !== undefined) { values.writerEmail = newWriter; values.writerName = writerNameOf(newWriter); }
       editingId = null;
       if (editImages) values.images = editImages;
       values.tags = sortTags(editTags);
       var editCase = readCaseSelect(card.querySelector('.edit-case'));
       values.caseMajor = editCase[0]; values.caseMinor = editCase[1];
-      requestUpdate(item, values.time, values.target, values.content, editImages || undefined, values.tags, newDate, editCase); // 先に送る（編集前の内容を「編集を始めたときの内容」として使う）
+      requestUpdate(item, values.time, values.target, values.content, editImages || undefined, values.tags, newDate, editCase, newWriter); // 先に送る（編集前の内容を「編集を始めたときの内容」として使う）
       if (newDate !== originalDate) showToast(dateKeyLabel(newDate) + ' に移しました');
       if (onClose) onClose(true, item, values);
     });
@@ -6467,7 +6590,7 @@
     var night = isNight();
     document.body.classList.toggle('night', night);
     if (!night) return;
-    baseRecords = []; queue = []; tempIdMap = {}; staffNameList = [];
+    baseRecords = []; queue = []; tempIdMap = {}; staffNameList = []; writerChoices = [];
     persistStore();
     progMembers = []; progStaff = []; progResetForUser();
     if (appMode !== 'people') setApp('people', false);
