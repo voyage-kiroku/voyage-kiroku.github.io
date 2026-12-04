@@ -263,6 +263,8 @@
   .sign-list li { margin: 4px 0; }
   .sign-list .to { display: block; font-weight: 700; color: var(--good); }
   .sign-list .why { display: block; color: var(--muted); font-size: .76rem; }
+  .sign-list .sign-pick { display: block; margin-top: 4px; font-size: .82rem; }
+  .sign-list .sign-pick select { font: inherit; padding: 4px 6px; border: 1px solid var(--line, #ddd); border-radius: 6px; background: var(--surface); color: inherit; max-width: 100%; }
   .sign-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
   .sign-actions.top { margin: 0 0 10px; }
   .sign-pending { background: var(--danger-soft); color: var(--danger); font-weight: 700; border-radius: 8px; padding: 6px 10px; margin: 0 0 8px !important; }
@@ -1056,7 +1058,7 @@
   var CALL_TIMEOUT_MS = 40000; // Apps Script側の応答が遅いことがあるため、短すぎる誤判定を避ける
   // 画像の記録はアプリ版（PWA）だけで使う（画像の送受信は受付窓口経由のため。Googleログイン版では表示のみの案内）
   var ENABLE_IMAGES = true;
-  var APP_BUILD = 'mx8e04xl';
+  var APP_BUILD = 'mx8hopju';
   var ENABLE_CSV_EXPORT = true; // 福祉見聞録へのCSV書き出し（アプリ版だけ true。mkpwa.js が置き換える）
   var MAX_IMAGES = 4;
   var IMAGE_MAX_SIDE = 1600;     // 送る画像の長い辺（px）
@@ -3882,7 +3884,9 @@
   function renderSignConfirm(res) {
     var list = res.signs || [];
     var ok = list.filter(function (x) { return x.status === 'ok'; });
-    var ng = list.filter(function (x) { return x.status !== 'ok'; });
+    // 名字が同じ職員がいて決まらない記録は、ここで記入者を選べる（選ばなければ共有アカウントのまま）
+    var pick = list.filter(function (x) { return x.status !== 'ok' && (x.choices || []).length && x.row; });
+    var ng = list.filter(function (x) { return x.status !== 'ok' && pick.indexOf(x) === -1; });
     var head = function (x) { return escapeHtml(monthDayLabel(x.dateKey) + ' ' + (x.time || '') + ' ' + (x.target || '')); };
     var who = function (name, code) { return escapeHtml(name + (code ? '（' + code + '）' : '')); };
     var signText = function (x) { return (x.signs || []).length ? 'サイン：「' + x.signs.map(escapeHtml).join('」「') + '」' : ''; };
@@ -3900,6 +3904,16 @@
         ok.map(function (x) {
           return '<li>' + head(x) + '<span class="to">' + who(x.fromName, x.fromCode) + ' → ' + who(x.toName, x.toCode) + '</span>' +
             '<span class="why">' + signText(x) + '</span></li>';
+        }).join('') + '</ul>';
+    }
+    if (pick.length) {
+      html += '<p class="sign-head ng">記入者を選んでください（サインに当たる職員が2人以上います）：' + pick.length + '件</p><ul class="sign-list">' +
+        pick.map(function (x) {
+          return '<li>' + head(x) + '<span class="why">' + escapeHtml(x.reason || '') + (signText(x) ? '（' + signText(x) + '）' : '') + '</span>' +
+            '<label class="sign-pick">記入者：<select data-sign="' + list.indexOf(x) + '">' +
+            '<option value="">選ばない（' + who(x.fromName, x.fromCode) + 'のまま）</option>' +
+            x.choices.map(function (c, j) { return '<option value="' + j + '">' + who(c.name, c.code) + '</option>'; }).join('') +
+            '</select></label></li>';
         }).join('') + '</ul>';
     }
     if (ng.length) {
@@ -3927,7 +3941,21 @@
       el.exportResult.innerHTML = '<p class="export-sum none">書き出しをやめました。</p>';
       return;
     }
-    downloadCsv(res.fileName || 'kenbunroku.csv', res.csv || '');
+    // 確認画面で記入者を選んだ記録は、その行だけ差し替える（記入者コードと、サインを除いた本文）
+    var csv = res.csv || '';
+    var picks = Array.prototype.filter.call(el.exportResult.querySelectorAll('select[data-sign]'), function (sel) { return sel.value !== ''; });
+    if (picks.length && (res.csvLines || []).length) {
+      var lines = res.csvLines.slice();
+      var picked = 0;
+      picks.forEach(function (sel) {
+        var x = (res.signs || [])[Number(sel.getAttribute('data-sign'))];
+        var c = x && (x.choices || [])[Number(sel.value)];
+        if (c && x.row > 0 && x.row < lines.length) { lines[x.row] = c.line; picked++; }
+      });
+      csv = lines.join('\r\n') + '\r\n';
+      res.picked = picked;
+    }
+    downloadCsv(res.fileName || 'kenbunroku.csv', csv);
     renderExportResult(res);
   }
 
@@ -3936,6 +3964,7 @@
     var html = res.count
       ? '<p class="export-sum">✓ ' + res.count + '件を書き出しました（' + escapeHtml(res.fileName || '') + '）</p>'
       : '<p class="export-sum none">書き出す記録はありませんでした。</p>';
+    if (res.picked) html += '<p class="export-mtg">確認画面で記入者を選んだ記録：' + res.picked + '件</p>';
     if (res.mtgExcluded !== undefined) {
       html += '<p class="export-mtg">朝MTGの記録を' + (res.mtgExcluded || 0) + '件除外しました</p>';
     }
