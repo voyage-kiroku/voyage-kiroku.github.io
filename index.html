@@ -195,7 +195,13 @@
   .slack-dlg .slack-actions .op-btn { font-size: .85rem; padding: 8px 14px; }
   .slack-dlg label.slack-chk { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: .85rem; font-weight: 500; color: var(--ink); }
   .slack-dlg .slack-at { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
-  .slack-dlg .slack-at select { width: auto; max-width: 100%; flex: 1 1 12rem; }
+  .slack-dlg .slack-pick { position: relative; flex: 1 1 12rem; min-width: 0; }
+  .slack-dlg .slack-pick input { width: 100%; box-sizing: border-box; font: inherit; font-size: .9rem; padding: 8px 32px 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); }
+  .slack-dlg .slack-pick::after { content: '▾'; position: absolute; right: 10px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; font-size: .8rem; }
+  .slack-dlg .slack-sugg { position: absolute; left: 0; right: 0; top: calc(100% + 2px); z-index: 5; margin: 0; padding: 4px 0; list-style: none; max-height: 14rem; overflow-y: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); }
+  .slack-dlg .slack-sugg li { padding: 7px 12px; font-size: .88rem; cursor: pointer; }
+  .slack-dlg .slack-sugg li.on, .slack-dlg .slack-sugg li:hover { background: var(--accent-soft); color: var(--accent-soft-ink); }
+  .slack-dlg .slack-sugg li.none { color: var(--muted); cursor: default; background: transparent; }
   .slack-dlg .slack-people { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
   .slack-dlg .slack-people:empty { display: none; }
   .slack-dlg .slack-person { display: inline-flex; align-items: center; gap: 4px; background: var(--accent-soft); color: var(--accent-soft-ink); border-radius: 999px; padding: 3px 4px 3px 10px; font-size: .8rem; font-weight: 700; }
@@ -1085,7 +1091,7 @@
   var CALL_TIMEOUT_MS = 40000; // Apps Script側の応答が遅いことがあるため、短すぎる誤判定を避ける
   // 画像の記録はアプリ版（PWA）だけで使う（画像の送受信は受付窓口経由のため。Googleログイン版では表示のみの案内）
   var ENABLE_IMAGES = true;
-  var APP_BUILD = 'mx8pxhmc';
+  var APP_BUILD = 'mx8qkv4x';
   var ENABLE_CSV_EXPORT = true; // 福祉見聞録へのCSV書き出し（アプリ版だけ true。mkpwa.js が置き換える）
   var MAX_IMAGES = 4;
   var IMAGE_MAX_SIDE = 1600;     // 送る画像の長い辺（px）
@@ -3827,24 +3833,45 @@
       '<label for="slackChannel">投稿先</label><select id="slackChannel"></select>' +
       '<label>@を付ける（通知したい人）</label>' +
       '<div class="slack-at"><label class="slack-chk"><input type="checkbox" id="slackAtChannel"> @channel（チャンネルの全員）</label>' +
-      '<select id="slackPerson" aria-label="@を付ける人を追加"><option value="">＋ 個人を追加…</option></select></div>' +
+      '<div class="slack-pick"><input type="text" id="slackPerson" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-label="@を付ける人を名字で探す" placeholder="＋ 個人（名字を打つと候補）"><ul class="slack-sugg" role="listbox" hidden></ul></div></div>' +
       '<div class="slack-people"></div>' +
       '<label for="slackText">投稿する文面（直してから送れます）</label><textarea id="slackText"></textarea>' +
       '<p class="slack-note">末尾に「支援記録ノートより・投稿：あなたの名前」が付きます。写真は送りません。</p>' +
       '<p class="slack-err" hidden></p>' +
       '<div class="slack-actions"><button type="button" class="op-btn" data-act="cancel">やめる</button><button type="button" class="op-btn save" data-act="send">Slackに送る</button></div>';
     document.body.appendChild(d);
-    slackDlg = { dlg: d, channel: d.querySelector('#slackChannel'), text: d.querySelector('#slackText'), err: d.querySelector('.slack-err'), send: d.querySelector('[data-act="send"]'), atChannel: d.querySelector('#slackAtChannel'), person: d.querySelector('#slackPerson'), people: d.querySelector('.slack-people'), picked: [], item: null, opId: '', busy: false };
+    slackDlg = { dlg: d, channel: d.querySelector('#slackChannel'), text: d.querySelector('#slackText'), err: d.querySelector('.slack-err'), send: d.querySelector('[data-act="send"]'), atChannel: d.querySelector('#slackAtChannel'), person: d.querySelector('#slackPerson'), sugg: d.querySelector('.slack-sugg'), suggIdx: -1, people: d.querySelector('.slack-people'), picked: [], item: null, opId: '', busy: false };
     d.querySelector('[data-act="cancel"]').addEventListener('click', function () { if (!slackDlg.busy) d.close(); });
     d.addEventListener('cancel', function (e) { if (slackDlg.busy) e.preventDefault(); });
     slackDlg.text.addEventListener('input', function () { slackDlg.opId = uid(); }); // 直したら別の投稿として扱う
     slackDlg.channel.addEventListener('change', function () { slackDlg.opId = uid(); });
     slackDlg.atChannel.addEventListener('change', function () { slackDlg.opId = uid(); });
-    slackDlg.person.addEventListener('change', function () {
-      var id = slackDlg.person.value;
-      slackDlg.person.value = '';
-      if (!id || slackDlg.picked.indexOf(id) !== -1) return;
-      slackDlg.picked.push(id); slackDlg.opId = uid(); renderSlackPeople();
+    var pin = slackDlg.person;
+    pin.addEventListener('focus', function () { showSlackSugg(); });
+    pin.addEventListener('click', function () { showSlackSugg(); });
+    pin.addEventListener('input', function () { slackDlg.suggIdx = -1; showSlackSugg(); });
+    pin.addEventListener('blur', function () { setTimeout(hideSlackSugg, 150); });
+    pin.addEventListener('keydown', function (e) {
+      if (e.isComposing || e.keyCode === 229) return; // 日本語の変換中は触らない
+      var items = slackDlg.sugg.querySelectorAll('li[data-id]');
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (slackDlg.sugg.hidden) { showSlackSugg(); return; }
+        if (!items.length) return;
+        slackDlg.suggIdx = (slackDlg.suggIdx + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+        markSlackSugg();
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        var pick = items[slackDlg.suggIdx >= 0 ? slackDlg.suggIdx : 0];
+        if (pick && pin.value.trim() || pick && slackDlg.suggIdx >= 0) pickSlackPerson(pick.getAttribute('data-id'));
+      } else if (e.key === 'Escape' && !slackDlg.sugg.hidden) {
+        e.preventDefault(); e.stopPropagation(); // 確認窓は閉じず、候補だけ閉じる
+        hideSlackSugg();
+      }
+    });
+    slackDlg.sugg.addEventListener('mousedown', function (e) { e.preventDefault(); }); // 入力欄のフォーカスを外さない
+    slackDlg.sugg.addEventListener('click', function (e) {
+      var li = e.target.closest('li[data-id]'); if (li) pickSlackPerson(li.getAttribute('data-id'));
     });
     slackDlg.people.addEventListener('click', function (e) {
       var b = e.target.closest('button[data-id]'); if (!b) return;
@@ -3860,17 +3887,49 @@
     for (var i = 0; slackMembers && i < slackMembers.length; i++) if (slackMembers[i].id === id) return slackMembers[i].name;
     return id;
   }
+  /** ひらがな・カタカナ・全角英数・大文字小文字の違いを無視して比べるための形 */
+  function slackNorm(t) {
+    return String(t || '').normalize('NFKC').toLowerCase().replace(/[\u30a1-\u30f6]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0x60); }).replace(/[\s　]/g, '');
+  }
+  function showSlackSugg() {
+    var x = slackDlg;
+    if (!x || x.busy) return;
+    var q = slackNorm(x.person.value);
+    var list = (slackMembers || []).filter(function (m) { return x.picked.indexOf(m.id) === -1 && (!q || slackNorm(m.name).indexOf(q) !== -1); });
+    // 打った文字で始まる名前を先に
+    if (q) list.sort(function (a, b) { return (slackNorm(a.name).indexOf(q) === 0 ? 0 : 1) - (slackNorm(b.name).indexOf(q) === 0 ? 0 : 1); });
+    var html = list.map(function (m) { return '<li role="option" data-id="' + escapeHtml(m.id) + '">@' + escapeHtml(m.name) + '</li>'; }).join('');
+    if (!html) html = '<li class="none">' + (!slackMembers ? (slackMembersLoading ? '名前の一覧を読み込み中…' : '名前の一覧を読み込めませんでした') : '見つかりません') + '</li>';
+    x.sugg.innerHTML = html;
+    x.sugg.hidden = false;
+    x.person.setAttribute('aria-expanded', 'true');
+    if (x.suggIdx >= list.length) x.suggIdx = -1;
+    markSlackSugg();
+  }
+  function hideSlackSugg() {
+    if (!slackDlg) return;
+    slackDlg.sugg.hidden = true; slackDlg.suggIdx = -1;
+    slackDlg.person.setAttribute('aria-expanded', 'false');
+  }
+  function markSlackSugg() {
+    var items = slackDlg.sugg.querySelectorAll('li[data-id]');
+    Array.prototype.forEach.call(items, function (li, i) { li.classList.toggle('on', i === slackDlg.suggIdx); });
+    if (items[slackDlg.suggIdx]) items[slackDlg.suggIdx].scrollIntoView({ block: 'nearest' });
+  }
+  function pickSlackPerson(id) {
+    var x = slackDlg;
+    if (!id || x.picked.indexOf(id) !== -1) return;
+    x.picked.push(id); x.opId = uid();
+    x.person.value = ''; x.suggIdx = -1;
+    renderSlackPeople();
+    hideSlackSugg();
+  }
   function renderSlackPeople() {
     var x = slackDlg;
     x.people.innerHTML = x.picked.map(function (id) {
       return '<span class="slack-person">@' + escapeHtml(slackMemberName(id)) + '<button type="button" data-id="' + escapeHtml(id) + '" aria-label="' + escapeHtml(slackMemberName(id)) + 'を外す">×</button></span>';
     }).join('');
-    var opts = '<option value="">' + (slackMembers ? '＋ 個人を追加…' : slackMembersLoading ? '（名前の一覧を読み込み中…）' : '（名前の一覧を読み込めませんでした）') + '</option>';
-    (slackMembers || []).forEach(function (m) {
-      if (x.picked.indexOf(m.id) === -1) opts += '<option value="' + escapeHtml(m.id) + '">@' + escapeHtml(m.name) + '</option>';
-    });
-    x.person.innerHTML = opts;
-    x.person.disabled = !slackMembers;
+    if (!x.sugg.hidden) showSlackSugg(); // 読み込みが終わったら、開いている候補を描き直す
   }
   function loadSlackMembers() {
     if (slackMembers || slackMembersLoading) return;
@@ -3892,6 +3951,7 @@
     x.channel.value = slackDefaultChannel(item);
     x.text.value = slackDefaultText(item);
     x.atChannel.checked = false; x.picked = [];
+    x.person.value = ''; hideSlackSugg();
     loadSlackMembers();
     renderSlackPeople();
     x.err.hidden = true;
