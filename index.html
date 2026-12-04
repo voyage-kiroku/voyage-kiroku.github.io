@@ -1056,7 +1056,7 @@
   var CALL_TIMEOUT_MS = 40000; // Apps Script側の応答が遅いことがあるため、短すぎる誤判定を避ける
   // 画像の記録はアプリ版（PWA）だけで使う（画像の送受信は受付窓口経由のため。Googleログイン版では表示のみの案内）
   var ENABLE_IMAGES = true;
-  var APP_BUILD = 'mx8bgeko';
+  var APP_BUILD = 'mx8e04xl';
   var ENABLE_CSV_EXPORT = true; // 福祉見聞録へのCSV書き出し（アプリ版だけ true。mkpwa.js が置き換える）
   var MAX_IMAGES = 4;
   var IMAGE_MAX_SIDE = 1600;     // 送る画像の長い辺（px）
@@ -1398,6 +1398,7 @@
     el.nowBtn.addEventListener('click', function () {
       el.timeInput.value = nowHHMM();
       el.timeInput.classList.remove('invalid');
+      syncMatomeTag();
     });
   }
 
@@ -1696,6 +1697,7 @@
     if (targetList.length) populateSelect(el.targetSelect, targetList, true);
     renderComposeTags();
     if (!el.timeInput.value) el.timeInput.value = nowHHMM();
+    syncMatomeTag();
     if (!el.submitBtn.dataset.bound) {
       el.submitBtn.dataset.bound = '1';
       el.submitBtn.addEventListener('click', onSubmit);
@@ -2174,6 +2176,7 @@
     fillCaseSelect(el.caseSelect); // 次の記録は「自動（タグから）」に戻す（タグを入れ直したあと renderComposeTags が表示を合わせる）
     composeImages = [];
     composeTags = (mtgMode.on && mtgTagAvailable()) ? [MTG_TAG] : []; // 朝MTGモード中は次の記録にもタグを付けておく
+    matomeAuto = true; // 次の記録の「まとめ」は、また時刻で決める
     renderComposeTags();
     if (ENABLE_IMAGES) renderComposeImages();
     queue.push(op);
@@ -2182,6 +2185,7 @@
     el.contentInput.value = '';
     autoGrow(el.contentInput);
     el.timeInput.value = nowHHMM();
+    syncMatomeTag();
     clearComposeDraft();
 
     render();
@@ -2296,7 +2300,7 @@
       if (!content.trim() && !images.length) { localStorage.removeItem(k); showDraftSaved(null); return; }
       var d = {
         dateKey: viewDateKey, target: el.targetSelect.value, time: readTimeInput(el.timeInput) || '',
-        content: content, tags: composeTags.slice(), images: images, savedAt: Date.now()
+        content: content, tags: composeTags.slice(), images: images, savedAt: Date.now(), matomeAuto: matomeAuto
       };
       var kase = readCaseSelect(el.caseSelect);
       d.caseMajor = kase[0]; d.caseMinor = kase[1];
@@ -2333,6 +2337,7 @@
       if (el.targetSelect.value !== d.target) draftTargetWanted = d.target;
     }
     composeTags = Array.isArray(d.tags) ? d.tags.slice() : [];
+    matomeAuto = d.matomeAuto !== false; // 自分で「まとめ」を付け外ししていた書きかけは、そのまま戻す
     fillCaseSelect(el.caseSelect, d.caseMajor, d.caseMinor, composeTags);
     renderComposeTags();
     if (ENABLE_IMAGES && (d.images || []).length) {
@@ -2367,6 +2372,8 @@
     el.targetSelect.addEventListener('change', function () { draftTargetWanted = null; scheduleDraftSave(); });
     el.timeInput.addEventListener('input', scheduleDraftSave);
     el.timeInput.addEventListener('change', scheduleDraftSave);
+    el.timeInput.addEventListener('input', syncMatomeTag);   // 時刻を変えたら「まとめ」も合わせる（自分で付け外しした記録は除く）
+    el.timeInput.addEventListener('change', syncMatomeTag);
     el.nowBtn.addEventListener('click', scheduleDraftSave);
     el.caseSelect.addEventListener('change', scheduleDraftSave);
     el.tagRow.addEventListener('click', function (e) { if (e.target.closest('.tag-btn')) scheduleDraftSave(); });
@@ -2391,6 +2398,7 @@
         autoGrow(el.contentInput);
         el.timeInput.value = nowHHMM();
         composeTags = [];
+        matomeAuto = true;
         fillCaseSelect(el.caseSelect, '', '', composeTags);
         renderComposeTags();
         forgetLocalImages(composeImages);
@@ -2920,8 +2928,15 @@
   function renderComposeTags() {
     // 入力欄の「朝MTG」タグは朝MTGモードだけで決める（起動直後・書きかけを戻したとき・タグ一覧の読み込み後もずれないように）
     applyMtgTag(mtgTagAvailable() && mtgMode.on);
+    applyMatomeAuto();
+    matomeShown = composeTags.indexOf(MATOME_TAG) !== -1;
     el.tagBox.hidden = tagList.length === 0;
-    renderTagButtons(el.tagRow, composeTags, function () { updateAutoCaseOption(el.caseSelect, composeTags); }, true);
+    renderTagButtons(el.tagRow, composeTags, function () {
+      // 「まとめ」を自分で押したら、この記録では時刻による付け外しをやめる
+      var has = composeTags.indexOf(MATOME_TAG) !== -1;
+      if (has !== matomeShown) { matomeAuto = false; matomeShown = has; }
+      updateAutoCaseOption(el.caseSelect, composeTags);
+    }, true);
     updateAutoCaseOption(el.caseSelect, composeTags);
     updateMtgModeUI();
     if (me && !mtgFirstCheck && mtgTagAvailable()) { mtgFirstCheck = true; setTimeout(checkMtgMode, 0); }
@@ -3075,6 +3090,36 @@
       renderComposeTags();
     });
     renderComposeTags(); // 記憶していたモードを入力欄のタグにも反映する（ボタンだけ「朝MTG中」になるのを防ぐ）
+  }
+
+  // ---------- 「まとめ」タグ（福祉見聞録へは時刻なしで転記する記録） ----------
+  // 夜に書く1日のまとめは、その時刻の支援記録ではないので、福祉見聞録へは時刻なしで転記する（CSVの時間を空にするのはサーバー側）。
+  // 入力欄の時刻が 20:00〜翌4:59 なら、新しい記録に「まとめ」が最初から付く（実際にその時刻に支援した記録なら外す）。
+  // 自分で付け外しした記録は、時刻を変えても自動では変えない。タグマスタに「まとめ」がない・入力で使わないときは何もしない。
+  var MATOME_TAG = 'まとめ';
+  var MATOME_START = 20 * 60, MATOME_END = 5 * 60; // 自動で付ける時間帯（分）：20:00〜翌4:59
+  var matomeAuto = true;    // 入力中の記録の「まとめ」を時刻で決めるか
+  var matomeShown = false;  // 最後に表示したとき付いていたか（自分で押したかを見分ける）
+  function matomeTagAvailable() { return tagList.indexOf(MATOME_TAG) !== -1 && retiredTags.indexOf(MATOME_TAG) === -1; }
+  function isMatomeTime(hhmm) {
+    var m = /^(\d{1,2}):(\d{2})$/.exec(String(hhmm || ''));
+    if (!m) return null; // 入力途中などで読めないときは変えない
+    var mins = Number(m[1]) * 60 + Number(m[2]);
+    return mins >= MATOME_START || mins < MATOME_END;
+  }
+  /** 入力中の記録の「まとめ」を時刻に合わせる（変えたら true） */
+  function applyMatomeAuto() {
+    if (!matomeAuto || !matomeTagAvailable()) return false;
+    var want = isMatomeTime(readTimeInput(el.timeInput));
+    if (want === null) return false;
+    var i = composeTags.indexOf(MATOME_TAG);
+    if (want && i === -1) { composeTags.push(MATOME_TAG); return true; }
+    if (!want && i !== -1) { composeTags.splice(i, 1); return true; }
+    return false;
+  }
+  /** 時刻を変えたあとに呼ぶ：必要ならタグの表示も直す */
+  function syncMatomeTag() {
+    if (applyMatomeAuto()) { renderComposeTags(); scheduleDraftSave(); }
   }
 
   // ---------- 並び順（古い順／新しい順。日ごと・絞り込みの両方。端末ごとに記憶） ----------
